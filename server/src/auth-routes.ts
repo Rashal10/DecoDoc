@@ -1,8 +1,9 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { config } from "./config";
 import {
+  claimAnonymousOwnership,
   consumePasswordResetToken,
   createEmailUser,
   createPasswordResetToken,
@@ -55,6 +56,54 @@ const resetPasswordSchema = z.object({
 const RESET_LINK_INVALID = "This reset link is invalid or has expired. Request a new one.";
 
 export const authRouter = Router();
+
+/**
+ * Accepts only same-site relative paths ("/library", "/paper/arxiv:1706.03762?tab=x").
+ * Anything that could leave the site ("//evil.com", "/\\evil.com", absolute URLs) is rejected.
+ */
+export function safeReturnTo(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) return null;
+  // eslint-disable-next-line no-control-regex -- rejecting control characters is the point.
+  if (trimmed.length > 500 || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed, "http://decodoc.invalid");
+    if (parsed.origin !== "http://decodoc.invalid") return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeOAuthState(state: string, returnTo: string | null): string {
+  return returnTo ? `${state}:${encodeURIComponent(returnTo)}` : state;
+}
+
+export function decodeOAuthState(cookie: string | undefined): { state: string; returnTo: string | null } | null {
+  if (!cookie) return null;
+  const split = cookie.indexOf(":");
+  if (split === -1) return { state: cookie, returnTo: null };
+  let returnTo: string | null = null;
+  try {
+    returnTo = safeReturnTo(decodeURIComponent(cookie.slice(split + 1)));
+  } catch {
+    returnTo = null;
+  }
+  return { state: cookie.slice(0, split), returnTo };
+}
+
+/** Moves the visitor's anonymous private papers and jobs onto the account they just signed in to. */
+async function claimSessionData(req: Request, userId: string): Promise<void> {
+  const sessionId = req.anonymousSession?.id;
+  if (!sessionId) return;
+  try {
+    await claimAnonymousOwnership(sessionId, userId);
+  } catch (error) {
+    // Signing in must not fail because the transfer did; the session still grants access.
+    console.error("[DecoDoc Auth] Could not transfer anonymous papers to the account:", error);
+  }
+}
 
 function publicUser(user: {
   id: string;
@@ -115,6 +164,7 @@ authRouter.post("/register", async (req, res, next) => {
     }
 
     const user = await createEmailUser(email, await hashPassword(password), displayName);
+    await claimSessionData(req, user.id);
     await setAuthCookie(res, user);
     res.status(201).json(publicUser(user));
   } catch (error) {
@@ -146,6 +196,7 @@ authRouter.post("/login", async (req, res, next) => {
       });
     }
 
+    await claimSessionData(req, user.id);
     await setAuthCookie(res, user);
     res.json(publicUser(user));
   } catch (error) {
@@ -203,6 +254,7 @@ authRouter.post("/reset-password", async (req, res, next) => {
       return res.status(400).json({ error: "RESET_TOKEN_INVALID", message: RESET_LINK_INVALID });
     }
 
+    await claimSessionData(req, user.id);
     await setAuthCookie(res, user);
     res.json(publicUser(user));
   } catch (error) {
@@ -223,7 +275,8 @@ authRouter.get("/google", (req, res) => {
   }
 
   const state = randomBytes(24).toString("hex");
-  res.cookie(OAUTH_STATE_COOKIE, state, { ...authCookieOptions(), maxAge: 10 * 60 * 1000 });
+  const returnTo = safeReturnTo(req.query.returnTo);
+  res.cookie(OAUTH_STATE_COOKIE, encodeOAuthState(state, returnTo), { ...authCookieOptions(), maxAge: 10 * 60 * 1000 });
 
   const redirectUri = `${config.apiPublicUrl}/api/auth/google/callback`;
   const params = new URLSearchParams({
@@ -242,7 +295,7 @@ authRouter.get("/google", (req, res) => {
 authRouter.get("/google/callback", async (req, res) => {
   try {
     const { code, state, error } = req.query;
-    const savedState = req.cookies?.[OAUTH_STATE_COOKIE] as string | undefined;
+    const saved = decodeOAuthState(req.cookies?.[OAUTH_STATE_COOKIE] as string | undefined);
     res.clearCookie(OAUTH_STATE_COOKIE, clearAuthCookieOptions());
 
     if (error || !code || typeof code !== "string") {
@@ -251,7 +304,7 @@ authRouter.get("/google/callback", async (req, res) => {
       );
     }
 
-    if (!state || state !== savedState) {
+    if (!state || !saved || state !== saved.state) {
       return res.redirect(
         `${config.clientOrigin}/sign-in?error=${encodeURIComponent("Sign-in session expired. Please try again.")}`
       );
@@ -306,8 +359,9 @@ authRouter.get("/google/callback", async (req, res) => {
     }
 
     const user = await upsertGoogleUser(profile.sub, profile.email, profile.name ?? null);
+    await claimSessionData(req, user.id);
     await setAuthCookie(res, user);
-    res.redirect(config.clientOrigin);
+    res.redirect(`${config.clientOrigin}${saved.returnTo ?? "/"}`);
   } catch {
     res.redirect(
       `${config.clientOrigin}/sign-in?error=${encodeURIComponent("Something went wrong with Google sign-in.")}`

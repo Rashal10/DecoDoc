@@ -2,7 +2,11 @@ import type { AnalyzeResponse } from "@decodoc/shared";
 import { sectionToMarkdown, toAnalysisExport } from "@decodoc/shared";
 import { slugify } from "./app-utils";
 
-export function analysisToMarkdown(result: AnalyzeResponse): string {
+function notesToMarkdown(note?: string): string {
+  return note?.trim() ? `\n## My Notes\n${note.trim()}\n` : "";
+}
+
+export function analysisToMarkdown(result: AnalyzeResponse, note?: string): string {
   const a = result.analysis;
   return `# ${result.paper.title}
 
@@ -76,7 +80,7 @@ ${a.quiz.map((q) => `**Q:** ${q.question}\n**A:** ${q.answer}`).join("\n\n")}
 - **Intermediate:** ${a.student.intermediate}
 - **Research:** ${a.student.research}
 - **Prerequisites:** ${a.student.prerequisites.join(", ")}
-`;
+${notesToMarkdown(note)}`;
 }
 
 function downloadBlob(content: string, type: string, filename: string) {
@@ -99,8 +103,8 @@ export function downloadAnalysisJson(result: AnalyzeResponse) {
   );
 }
 
-export function downloadAnalysisMarkdown(result: AnalyzeResponse) {
-  downloadBlob(analysisToMarkdown(result), "text/markdown", `${slugify(result.paper.title)}-analysis.md`);
+export function downloadAnalysisMarkdown(result: AnalyzeResponse, note?: string) {
+  downloadBlob(analysisToMarkdown(result, note), "text/markdown", `${slugify(result.paper.title)}-analysis.md`);
 }
 
 export function downloadTextFile(content: string, filename: string, type = "text/plain") {

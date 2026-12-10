@@ -2,6 +2,7 @@ import { createApp } from "./app";
 import { config, validateProductionConfig } from "./config";
 import { closeDatabase, initDatabase } from "./init-db";
 import { requeueTrackedJobs } from "./jobState";
+import { startMaintenanceLoop, stopMaintenanceLoop } from "./maintenance";
 import { startJobResumeLoop, stopJobResumeLoop } from "./runAnalysis";
 
 async function main() {
@@ -18,6 +19,7 @@ async function main() {
     stopping = true;
     console.log(`[DecoDoc Server] ${signal} received, shutting down.`);
     stopJobResumeLoop();
+    stopMaintenanceLoop();
     try {
       await requeueTrackedJobs();
     } catch (error) {
@@ -33,6 +35,7 @@ async function main() {
   process.on("SIGINT", () => void shutdown("SIGINT"));
 
   await initDatabase();
+  startMaintenanceLoop();
   startJobResumeLoop();
   console.log("[DecoDoc Server] Ready");
 }

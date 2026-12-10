@@ -18,7 +18,6 @@ interface SignatureProps {
 const DEFAULT_FONT_URLS = [
   "/fonts/LastoriaBoldRegular.otf",
   "/LastoriaBoldRegular.otf",
-  "https://www.componentry.fun/LastoriaBoldRegular.otf",
 ];
 
 async function loadSignatureFont(url: string) {

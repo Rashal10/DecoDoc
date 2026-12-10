@@ -84,3 +84,27 @@ describe("EXAMPLE_ARXIV_PAPERS", () => {
     expect(deepSeek?.arxivId).not.toBe("2412.03672");
   });
 });
+
+describe("newerReviewCard", () => {
+  it("keeps the most recently reviewed copy", async () => {
+    const { newerReviewCard } = await import("./index");
+    const older = { id: "a", reps: 9, lastReviewedAt: "2026-01-01T00:00:00Z" };
+    const newer = { id: "b", reps: 1, lastReviewedAt: "2026-02-01T00:00:00Z" };
+    expect(newerReviewCard(older, newer).id).toBe("b");
+    expect(newerReviewCard(newer, older).id).toBe("b");
+  });
+
+  it("prefers a reviewed copy over an unreviewed one", async () => {
+    const { newerReviewCard } = await import("./index");
+    const fresh = { id: "fresh", reps: 0 };
+    const reviewed = { id: "reviewed", reps: 1, lastReviewedAt: "2026-01-01T00:00:00Z" };
+    expect(newerReviewCard(fresh, reviewed).id).toBe("reviewed");
+  });
+
+  it("breaks ties by review count, then keeps the current copy", async () => {
+    const { newerReviewCard } = await import("./index");
+    const at = "2026-01-01T00:00:00Z";
+    expect(newerReviewCard({ id: "a", reps: 1, lastReviewedAt: at }, { id: "b", reps: 3, lastReviewedAt: at }).id).toBe("b");
+    expect(newerReviewCard({ id: "a", reps: 2 }, { id: "b", reps: 2 }).id).toBe("a");
+  });
+});

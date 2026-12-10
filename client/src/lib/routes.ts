@@ -5,7 +5,8 @@ export type AppRoute =
   | { page: "library" }
   | { page: "search" }
   | { page: "review" }
-  | { page: "paper"; paperId: string };
+  | { page: "paper"; paperId: string }
+  | { page: "not-found" };
 
 export type NavPage = "home" | "library" | "search" | "review";
 
@@ -23,7 +24,8 @@ export function parseAppRoute(pathname: string): AppRoute {
   if (clean === ROUTE_PATHS.library) return { page: "library" };
   if (clean === ROUTE_PATHS.search) return { page: "search" };
   if (clean === ROUTE_PATHS.review) return { page: "review" };
-  return { page: "home" };
+  if (clean === ROUTE_PATHS.home) return { page: "home" };
+  return { page: "not-found" };
 }
 
 export function navigatePage(page: NavPage) {
@@ -34,4 +36,12 @@ export function navigatePage(page: NavPage) {
 export function navigatePaper(id: string) {
   navigateTo(paperPath(id));
   window.scrollTo({ top: 0 });
+}
+
+/** Swaps the current paper URL for its canonical id without adding a history entry. */
+export function replacePaperPath(id: string) {
+  const path = paperPath(id);
+  if (window.location.pathname === path) return;
+  window.history.replaceState({}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 }

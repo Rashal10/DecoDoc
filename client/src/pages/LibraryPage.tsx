@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
-import { Bookmark, ChevronRight, Clock, Search, X } from "lucide-react";
-import type { AnalyzeResponse, Paper, SubjectDomain } from "@decodoc/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bookmark, ChevronRight, Clock, Columns3, Loader2, Search, X } from "lucide-react";
+import type { AnalyzeResponse, ComparisonRow, Paper, SubjectDomain } from "@decodoc/shared";
+import { ComparePanel } from "../components/library/ComparePanel";
 import { PaperCard } from "../components/library/PaperCard";
+import { api } from "../lib/api";
 import { DEFAULT_FILTER, domainsIn, filterPapers, type LibraryFilter, type LibrarySort } from "../lib/library-filter";
 import { cn } from "../lib/utils";
 
@@ -40,6 +42,7 @@ const DOMAIN_LABELS: Record<SubjectDomain, string> = {
 };
 
 const RECENTS_PAGE = 10;
+const MAX_COMPARE = 4;
 
 type LibraryPageProps = {
   saved: Paper[];
@@ -59,6 +62,53 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
   const shownRecents = useMemo(() => filterPapers(recentPapers, filter), [recentPapers, filter]);
   const isFiltering = filter.query.trim() !== "" || filter.domain !== "all";
   const hasAnything = saved.length > 0 || recentPapers.length > 0;
+
+  const [comparing, setComparing] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [comparison, setComparison] = useState<ComparisonRow[] | null>(null);
+  const [compareBusy, setCompareBusy] = useState(false);
+  const [compareError, setCompareError] = useState("");
+  const compareRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => compareRequest.current?.abort(), []);
+
+  const toggleSelected = (paper: Paper) =>
+    setSelected((ids) =>
+      ids.includes(paper.id) ? ids.filter((id) => id !== paper.id) : ids.length < MAX_COMPARE ? [...ids, paper.id] : ids
+    );
+
+  const exitCompare = () => {
+    compareRequest.current?.abort();
+    setComparing(false);
+    setSelected([]);
+    setCompareBusy(false);
+    setCompareError("");
+  };
+
+  const runCompare = async () => {
+    if (selected.length < 2) return;
+    compareRequest.current?.abort();
+    const controller = new AbortController();
+    compareRequest.current = controller;
+    setCompareBusy(true);
+    setCompareError("");
+    try {
+      const { rows } = await api.compare(selected, controller.signal);
+      setComparison(rows);
+      setComparing(false);
+      setSelected([]);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setCompareError(err instanceof Error ? err.message : "Comparison failed. Please try again.");
+    } finally {
+      if (compareRequest.current === controller) setCompareBusy(false);
+    }
+  };
+
+  const selectionFor = (paper: Paper) =>
+    comparing
+      ? { selected: selected.includes(paper.id), disabled: selected.length >= MAX_COMPARE, onToggle: toggleSelected }
+      : undefined;
 
   const update = (patch: Partial<LibraryFilter>) => {
     setFilter((f) => ({ ...f, ...patch }));
@@ -125,6 +175,18 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
             </select>
           </label>
 
+          {saved.length + recentPapers.length > 1 && (
+            <button
+              type="button"
+              className={cn("library-chip", comparing && "is-active")}
+              aria-pressed={comparing}
+              onClick={() => (comparing ? exitCompare() : setComparing(true))}
+            >
+              <Columns3 className="mr-1 inline h-3.5 w-3.5" aria-hidden />
+              {comparing ? "Cancel compare" : "Compare papers"}
+            </button>
+          )}
+
           {domains.length > 1 && (
             <div className="library-chips" role="group" aria-label="Filter by subject">
               <button
@@ -151,6 +213,27 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
         </div>
       )}
 
+      {comparing && (
+        <div className="compare-bar-sticky" role="region" aria-label="Compare selection">
+          <span className="text-caption">
+            {selected.length === 0
+              ? `Select 2 to ${MAX_COMPARE} papers to compare.`
+              : `${selected.length} of ${MAX_COMPARE} selected`}
+          </span>
+          {compareError ? (
+            <span role="alert" className="text-caption text-[var(--color-danger)]">
+              {compareError}
+            </span>
+          ) : null}
+          <button type="button" className="glass-button" disabled={selected.length < 2 || compareBusy} onClick={() => void runCompare()}>
+            {compareBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Columns3 className="h-4 w-4" aria-hidden />}
+            {compareBusy ? "Comparing…" : "Compare"}
+          </button>
+        </div>
+      )}
+
+      {comparison && comparison.length > 0 && <ComparePanel rows={comparison} onClose={() => setComparison(null)} />}
+
       <div className="grid gap-12 lg:grid-cols-2">
         <section aria-labelledby="library-saved">
           <h2 id="library-saved" className="text-subheading font-semibold mb-6 flex items-center gap-2">
@@ -174,7 +257,7 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
           ) : (
             <div className="space-y-4">
               {shownSaved.map((paper) => (
-                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} />
+                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} selection={selectionFor(paper)} />
               ))}
             </div>
           )}
@@ -201,7 +284,7 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
           ) : (
             <div className="space-y-4">
               {shownRecents.slice(0, recentLimit).map((paper) => (
-                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} />
+                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} selection={selectionFor(paper)} />
               ))}
               {shownRecents.length > recentLimit && (
                 <button

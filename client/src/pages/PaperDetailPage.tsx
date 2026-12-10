@@ -4,8 +4,10 @@ import type { AnalyzeResponse } from "@decodoc/shared";
 import { HeadlineBanner } from "../components/analysis/AnalysisViews";
 import { DomainBadge } from "../components/paper/DomainBadge";
 import { ResultsTabs } from "../components/paper/ResultsTabs";
+import { StudyNotes } from "../components/paper/StudyNotes";
 import type { ResultsTab } from "../lib/app-utils";
 import { downloadAnalysisJson, downloadAnalysisMarkdown } from "../lib/export";
+import { getNote } from "../lib/storage";
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -19,11 +21,12 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 export type PaperDetailPageProps = {
   result: AnalyzeResponse;
   isBookmarked: boolean;
+  isSignedIn: boolean;
   onBack: () => void;
   onToggleBookmark: () => void;
 };
 
-export function PaperDetailPage({ result, isBookmarked, onBack, onToggleBookmark }: PaperDetailPageProps) {
+export function PaperDetailPage({ result, isBookmarked, isSignedIn, onBack, onToggleBookmark }: PaperDetailPageProps) {
   const [activeTab, setActiveTab] = useState<ResultsTab>("summary");
   const [copied, setCopied] = useState(false);
 
@@ -61,7 +64,11 @@ export function PaperDetailPage({ result, isBookmarked, onBack, onToggleBookmark
           <button
             type="button"
             className="paper-toolbar-btn"
-            onClick={() => downloadAnalysisMarkdown(result)}
+            onClick={() =>
+              void getNote(result.paper.id)
+                .catch(() => "")
+                .then((note) => downloadAnalysisMarkdown(result, note))
+            }
             aria-label="Export Markdown"
           >
             <Download className="h-4 w-4" aria-hidden />
@@ -116,6 +123,8 @@ export function PaperDetailPage({ result, isBookmarked, onBack, onToggleBookmark
       </div>
 
       <ResultsTabs result={result} activeTab={activeTab} onTabChange={setActiveTab} />
+
+      <StudyNotes paperId={result.paper.id} isSignedIn={isSignedIn} />
     </div>
   );
 }

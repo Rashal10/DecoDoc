@@ -12,6 +12,7 @@ import {
   getAnalysisJob,
   getAnalysisRecord,
   getPaper,
+  getPaperEmbedding,
   listResumableJobIds,
   markAnalysisJob,
   releaseAnalysisUsage,
@@ -22,12 +23,19 @@ import {
   upsertPaper,
   type StoredPaper,
 } from "./db";
+import { config } from "./config";
 import { HttpError } from "./httpError";
+import { errorFields, logEvent, withLogContext } from "./logger";
 import { isDatabaseReady } from "./init-db";
 import { inputTypeForStoredPaper, isJobTracked, jobResultsOpen, noteJobRunning, noteJobStopped } from "./jobState";
-import { assertAnalyzePairing, validateResolvedArxivPaper } from "./paperIdentity";
+import { canReadPaper } from "./paperAccess";
+import { assertAnalyzePairing, lookupMatchesPaper, normalizeDoi, validateResolvedArxivPaper } from "./paperIdentity";
 import { ANONYMOUS_LIMIT, AUTH_DAILY_LIMIT } from "./quota";
-import { enrichSemanticScholar, fetchArxiv, fetchArxivPdfExcerpt, fetchDoi, paperFromText } from "./sources";
+import { Semaphore } from "./semaphore";
+import { detectPaperIdentifiers, enrichSemanticScholar, extractArxivId, fetchArxiv, fetchArxivPdfExcerpt, fetchDoi, paperFromText } from "./sources";
+
+// Bounds concurrent LLM generations so bursts do not overrun provider rate limits or server memory.
+const jobSlots = new Semaphore(config.maxConcurrentJobs);
 
 export type AnalysisAuth = {
   userId?: string;
@@ -86,8 +94,18 @@ async function paperForModel(paper: Paper, inputType: string): Promise<Paper> {
   }
 }
 
-async function withCitations(paper: Paper, analysis: Analysis): Promise<Analysis> {
-  return { ...analysis, citations: await resolveCitationNetwork(paper) };
+/**
+ * The paper as sent to the citation services. Uploaded PDFs have no stored arXiv ID or DOI (those
+ * columns are unique and identify the public copy), so they are read from the PDF's first page here.
+ */
+export function citationLookupPaper(paper: StoredPaper): Paper {
+  const base = toPublicPaper(paper);
+  if (paper.visibility !== "private" || base.arxivId || base.doi) return base;
+  return { ...base, ...detectPaperIdentifiers(paper.abstract) };
+}
+
+async function withCitations(paper: StoredPaper, analysis: Analysis): Promise<Analysis> {
+  return { ...analysis, citations: await resolveCitationNetwork(citationLookupPaper(paper)) };
 }
 
 function quotaError(auth: AnalysisAuth, used: number): HttpError {
@@ -156,7 +174,7 @@ async function generateReserved(
     const modelPaper = await paperForModel(toPublicPaper(source), inputType);
     let analysis = await generatePaperAnalysis(modelPaper, modelName);
     analysis = { ...analysis, paperId: source.id };
-    analysis = await withCitations(toPublicPaper(source), analysis);
+    analysis = await withCitations(source, analysis);
     assertAnalyzePairing(source, analysis);
     await saveAnalysis(analysis, { citationsFetchedAt: new Date() });
     return analysis;
@@ -166,7 +184,7 @@ async function generateReserved(
   }
 }
 
-async function runGeneration(
+function runGeneration(
   jobId: string,
   paper: StoredPaper,
   inputType: string,
@@ -174,14 +192,35 @@ async function runGeneration(
   auth: AnalysisAuth,
   resume = false
 ): Promise<Analysis> {
+  return withLogContext({ jobId }, () => generateInJob(jobId, paper, inputType, modelName, auth, resume));
+}
+
+async function generateInJob(
+  jobId: string,
+  paper: StoredPaper,
+  inputType: string,
+  modelName: string | undefined,
+  auth: AnalysisAuth,
+  resume: boolean
+): Promise<Analysis> {
   noteJobRunning(jobId);
+  const queuedAt = performance.now();
+  // Started before waiting for a slot so a queued job is not mistaken for an abandoned one.
   const heartbeat = setInterval(() => {
     void touchAnalysisJob(jobId).catch((error) => {
       console.warn("Could not refresh analysis job heartbeat:", error);
     });
   }, 20_000);
   heartbeat.unref();
+  let release: (() => void) | undefined;
   try {
+    if (jobSlots.available === 0) {
+      await markAnalysisJob(jobId, "queued");
+      logEvent("job_queued", { inputType, waiting: jobSlots.pending + 1, resume });
+    }
+    release = await jobSlots.acquire();
+    const started = performance.now();
+    logEvent("job_started", { inputType, resume, waitMs: Math.round(started - queuedAt) });
     if (!jobResultsOpen()) {
       throw new HttpError(503, "SHUTTING_DOWN", "The server is restarting. The analysis will continue shortly.");
     }
@@ -195,45 +234,56 @@ async function runGeneration(
       throw new HttpError(503, "SHUTTING_DOWN", "The server is restarting. The analysis will continue shortly.");
     }
     await markAnalysisJob(jobId, "done");
+    logEvent("job_done", { inputType, ms: Math.round(performance.now() - queuedAt) });
     return analysis;
   } catch (error) {
+    // Error messages can quote paper titles, so only the code and type are logged.
+    logEvent("job_failed", { inputType, ms: Math.round(performance.now() - queuedAt), ...errorFields(error) }, "error");
     if (jobResultsOpen()) {
       const message = error instanceof Error ? error.message : "Analysis failed.";
       await markAnalysisJob(jobId, "failed", message);
     }
     throw error;
   } finally {
+    release?.();
     clearInterval(heartbeat);
     noteJobStopped(jobId);
   }
 }
 
-async function resumeClaimedJob(jobId: string): Promise<void> {
-  if (isJobTracked(jobId) || !jobResultsOpen()) return;
+/**
+ * Claims a queued or abandoned job and starts it in the background.
+ * Returns true when generation was dispatched (it then occupies a job slot).
+ */
+async function resumeClaimedJob(jobId: string): Promise<boolean> {
+  if (isJobTracked(jobId) || !jobResultsOpen()) return false;
   const claimed = await claimJobForResume(jobId);
-  if (!claimed || !jobResultsOpen()) return;
+  if (!claimed || !jobResultsOpen()) return false;
   const paper = await getPaper(claimed.paperId);
   if (!paper) {
     await markAnalysisJob(jobId, "failed", "The paper for this analysis is missing.");
-    return;
+    return false;
   }
   const existing = await getAnalysis(paper.id);
   if (existing) {
     await markAnalysisJob(jobId, "done");
-    return;
+    return false;
   }
   if (!claimed.ownerUserId && !claimed.ownerSessionId) {
     await markAnalysisJob(jobId, "failed", "This analysis could not be resumed.");
-    return;
+    return false;
   }
-  await runGeneration(
+  void runGeneration(
     jobId,
     paper,
     inputTypeForStoredPaper(paper),
     undefined,
     { userId: claimed.ownerUserId ?? undefined, sessionId: claimed.ownerSessionId ?? undefined },
     true
-  );
+  ).catch((error) => {
+    console.error("Resumed analysis job failed:", error);
+  });
+  return true;
 }
 
 let resumeInFlight = false;
@@ -244,11 +294,15 @@ export async function resumeInterruptedJobs(): Promise<void> {
   resumeInFlight = true;
   try {
     await failStaleAnalysisJobs();
+    // Only claim as many jobs as there are free slots; the rest stay queued for the next tick
+    // (or for another instance) instead of sitting claimed behind one slow job.
+    let slots = jobSlots.available;
+    if (slots === 0) return;
     const ids = await listResumableJobIds();
     for (const id of ids) {
-      if (!jobResultsOpen()) return;
+      if (slots === 0 || !jobResultsOpen()) return;
       try {
-        await resumeClaimedJob(id);
+        if (await resumeClaimedJob(id)) slots -= 1;
       } catch (error) {
         console.error("Could not resume analysis job:", error);
       }
@@ -314,13 +368,48 @@ export async function loadPaperForReader(paper: StoredPaper): Promise<{ paper: P
   }
 
   try {
-    const analysis = await withCitations(toPublicPaper(paper), record.analysis);
+    const analysis = await withCitations(paper, record.analysis);
     await saveAnalysis(analysis, { citationsFetchedAt: new Date() });
     return { paper: toPublicPaper(paper), analysis };
   } catch (error) {
     console.warn("Citation refresh skipped:", error);
     return { paper: toPublicPaper(paper), analysis: record.analysis };
   }
+}
+
+/** The stored-paper lookup key for an arXiv or DOI input, without any network call. */
+export function storedLookupKey(inputType: string, value: string): string | null {
+  if (inputType === "arxiv") return extractArxivId(value);
+  if (inputType === "doi") return normalizeDoi(value);
+  return null;
+}
+
+async function findStoredPaper(inputType: string, value: string, auth: AnalysisAuth): Promise<StoredPaper | null> {
+  const lookup = storedLookupKey(inputType, value);
+  if (!lookup) return null;
+  const existing = await getPaper(lookup);
+  if (!existing || !lookupMatchesPaper(lookup, existing) || !canReadPaper(existing, auth)) return null;
+  return existing;
+}
+
+async function readyFromCache(paper: StoredPaper): Promise<AnalysisOutcome | null> {
+  const cached = await getAnalysis(paper.id);
+  if (!cached) return null;
+  try {
+    assertAnalyzePairing(paper, cached);
+    const loaded = await loadPaperForReader(paper);
+    if (loaded.analysis) return { status: "ready", paper: loaded.paper, analysis: loaded.analysis };
+  } catch (error) {
+    console.warn("Discarding mismatched cached analysis:", error);
+  }
+  return null;
+}
+
+/** Reuses a stored public paper, embedding it only if no embedding was saved yet. */
+async function ensureEmbedded(paper: StoredPaper): Promise<StoredPaper> {
+  if (paper.visibility !== "public" || (await getPaperEmbedding(paper.id))) return paper;
+  const embedding = await embedText(textForEmbedding(paper));
+  return upsertPaper(toPublicPaper(paper), { visibility: "public", embedding });
 }
 
 export async function executeAnalysis(params: {
@@ -332,22 +421,35 @@ export async function executeAnalysis(params: {
   auth: AnalysisAuth;
 }): Promise<AnalysisOutcome> {
   const ownership = ownershipFor(params.inputType, params.auth);
-  const resolved = await resolvePaper(params.inputType, params.value, params.title);
-  if (params.inputType === "arxiv") validateResolvedArxivPaper(resolved);
 
-  const embedding = ownership.visibility === "public" ? await embedText(textForEmbedding(resolved)) : undefined;
-  const paper = await upsertPaper(resolved, { ...ownership, embedding });
-
-  const cached = await getAnalysis(paper.id);
-  if (cached) {
-    try {
-      assertAnalyzePairing(paper, cached);
-      const loaded = await loadPaperForReader(paper);
-      if (loaded.analysis) return { status: "ready", paper: loaded.paper, analysis: loaded.analysis };
-    } catch (error) {
-      console.warn("Discarding mismatched cached analysis:", error);
+  // Known arXiv/DOI papers are answered from Postgres before any arXiv, Crossref,
+  // Semantic Scholar or Gemini call is made.
+  const stored = await findStoredPaper(params.inputType, params.value, params.auth);
+  if (stored) {
+    const ready = await readyFromCache(stored);
+    if (ready) {
+      logEvent("analysis_cache", { inputType: params.inputType, result: "hit", stage: "before_fetch" });
+      return ready;
     }
   }
+
+  let paper: StoredPaper;
+  if (stored) {
+    paper = await ensureEmbedded(stored);
+  } else {
+    const resolved = await resolvePaper(params.inputType, params.value, params.title);
+    if (params.inputType === "arxiv") validateResolvedArxivPaper(resolved);
+
+    const embedding = ownership.visibility === "public" ? await embedText(textForEmbedding(resolved)) : undefined;
+    paper = await upsertPaper(resolved, { ...ownership, embedding });
+
+    const ready = await readyFromCache(paper);
+    if (ready) {
+      logEvent("analysis_cache", { inputType: params.inputType, result: "hit", stage: "after_fetch" });
+      return ready;
+    }
+  }
+  logEvent("analysis_cache", { inputType: params.inputType, result: "miss", storedPaper: Boolean(stored) });
 
   const job = await claimAnalysisJob(paper.id, {
     userId: params.auth.userId ?? null,
@@ -355,6 +457,7 @@ export async function executeAnalysis(params: {
   });
 
   if (!job.shouldRun) {
+    logEvent("job_joined", { jobId: job.id, inputType: params.inputType });
     if (params.asyncMode) return { status: "pending", jobId: job.id };
     const analysis = await waitForJob(job.id, paper.id);
     return { status: "ready", paper: toPublicPaper(paper), analysis };

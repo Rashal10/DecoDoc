@@ -75,15 +75,25 @@ Never commit `.env` or real API keys.
 | `POST /api/auth/login` | — | Email/password sign-in |
 | `POST /api/auth/logout` | — | Clear auth cookie |
 | `GET /api/auth/me` | Cookie | Current user |
-| `GET /api/auth/google` | — | Start Google OAuth |
+| `GET /api/auth/google?returnTo=/path` | — | Start Google OAuth; returns to a same-site path afterwards |
 | `POST /api/auth/forgot-password` | — | Email a password reset link (same reply whether or not the account exists) |
 | `POST /api/auth/reset-password` | — | Set a new password with a reset token and sign in |
 | `GET /api/search?q=` | — | Semantic search over public analyzed papers |
 | `GET /api/similar/:id` | — | Related public papers for a paper |
+| `POST /api/paper/:id/ask` | Reader of the paper | Ask a question about a paper (rate-limited) |
+| `POST /api/papers/compare` | Reader of each paper | Compare 2–4 papers side by side (rate-limited) |
+| `GET /api/review/cards` | Required | Spaced-repetition deck |
+| `POST /api/review/cards/sync` | Required | Merge a device's deck (newest review wins) |
+| `PUT /api/review/cards/:cardId` | Required | Save one card's review state |
+| `DELETE /api/review/paper/:paperId` | Required | Remove a paper's cards |
+| `GET /api/library/notes` | Required | Study notes for every paper |
+| `PUT /api/library/notes/:paperId` | Required | Save a study note (empty deletes it) |
 
 Anonymous users get 3 free analyses; signed-in users get 10 per day. Pasted abstracts and uploaded PDFs stay private to that account or browser session. arXiv and DOI papers are shared. A repeated analysis of the same public paper reuses the saved result.
 
 `POST /api/analyze` with `"async": true` returns a job id when generation is still running. Poll `GET /api/jobs/:id`.
+
+Anonymous sessions are only created by endpoints that need one (`/api/analyze`, `/api/upload-pdf`, `/api/me/usage`), so health checks and crawlers never write to the database. Signing in moves the session's private papers onto the account. At most `MAX_CONCURRENT_JOBS` (default 3) analyses generate at once per API instance; extra jobs wait as `queued`. Each response carries an `X-Request-Id` that appears on every structured JSON log line it produced.
 
 ## Deployment
 
@@ -102,6 +112,10 @@ VITE_API_BASE_URL=https://your-api.onrender.com
 ```
 
 4. Redeploy after changing `VITE_API_BASE_URL` (baked into the client bundle).
+5. **Update the CSP in `vercel.json` too.** The `Content-Security-Policy` header lists the API origin in
+   `connect-src` (currently `https://decodoc.onrender.com`). If `VITE_API_BASE_URL` points anywhere else,
+   add that origin to `connect-src`, or the browser blocks every API call. Preview deployments that use a
+   different backend need the same change.
 
 ### Backend (Render)
 
@@ -157,4 +171,4 @@ MIT — see [LICENSE](LICENSE).
 - PDF text is extracted in the browser with PDF.js before upload.
 - Max upload size: 30 MB.
 - Analyses are cached in Postgres by paper ID.
-- Source of truth for the database schema: `server/drizzle/` (not `server/schema.sql`, which is reference-only).
+- Source of truth for the database schema: the numbered migrations in `server/drizzle/` (registered in `server/drizzle/meta/_journal.json`), mirrored by `server/src/schema.ts`. There is no hand-written `schema.sql`; add a new migration instead of editing an applied one.

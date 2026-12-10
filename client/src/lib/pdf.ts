@@ -1,6 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ANALYSIS_CANCELLED } from "./api";
+import { layoutPageText, type PdfTextItem } from "./pdf-layout";
 
 function throwIfCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new Error(ANALYSIS_CANCELLED);
@@ -28,25 +29,18 @@ export async function extractPdfText(file: File, signal?: AbortSignal): Promise<
     throwIfCancelled(signal);
     const page = await pdf.getPage(pageNumber);
     const content = await page.getTextContent();
-    
-    // Group text items into lines using their y-position (transform[5]).
-    // Items with the same (rounded) y are on the same visual line.
-    const lineMap = new Map<number, string[]>();
-    
+    const items: PdfTextItem[] = [];
     for (const item of content.items) {
       if (!("str" in item) || !item.str) continue;
-      // Round y to nearest 2px to group items on the same line
-      const y = Math.round((item.transform[5] as number) / 2) * 2;
-      const existing = lineMap.get(y) ?? [];
-      existing.push(item.str);
-      lineMap.set(y, existing);
+      items.push({
+        str: item.str,
+        x: item.transform[4] as number,
+        y: item.transform[5] as number,
+        width: item.width,
+      });
     }
-    
-    // Sort lines by descending y (PDF y-axis is bottom-up, so higher y = top of page)
-    const sortedYs = [...lineMap.keys()].sort((a, b) => b - a);
-    const pageLines = sortedYs.map((y) => (lineMap.get(y) ?? []).join(" ").replace(/\s+/g, " ").trim()).filter(Boolean);
-    
-    pages.push(pageLines.join("\n"));
+    const pageWidth = page.getViewport({ scale: 1 }).width;
+    pages.push(layoutPageText(items, pageWidth));
   }
 
   let text = pages.join("\n\n");

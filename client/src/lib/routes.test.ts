@@ -14,7 +14,9 @@ describe("parseAppRoute", () => {
     expect(parseAppRoute("/paper/arxiv%3A1706.03762")).toEqual({ page: "paper", paperId: "arxiv:1706.03762" });
   });
 
-  it("falls back to home for unknown paths", () => {
-    expect(parseAppRoute("/nope")).toEqual({ page: "home" });
+  it("reports unknown paths as not found", () => {
+    expect(parseAppRoute("/nope")).toEqual({ page: "not-found" });
+    expect(parseAppRoute("/paper/")).toEqual({ page: "not-found" });
+    expect(parseAppRoute("/library/extra")).toEqual({ page: "not-found" });
   });
 });

@@ -38,7 +38,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("pdfjs-dist")) return "pdf";
           if (id.includes("recharts")) return "charts";
-          if (id.includes("framer-motion") || id.includes("motion/")) return "motion";
+          if (id.includes("framer-motion") || id.includes("motion-dom") || id.includes("motion-utils")) return "motion";
           if (id.includes("react") || id.includes("react-dom")) return "react";
         }
       }

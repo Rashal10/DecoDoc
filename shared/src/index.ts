@@ -159,13 +159,6 @@ export interface Analysis {
   starterCode: StarterCodeBlock[];
 }
 
-export interface RoadmapNode {
-  id: string;
-  title: string;
-  description: string;
-  level: number;
-}
-
 export interface RelatedPaper {
   paper: Paper;
   score: number;
@@ -317,4 +310,29 @@ export function sectionToMarkdown(title: string, section: AnalysisSection): stri
     lines.push(section.detail, "");
   }
   return lines.join("\n");
+}
+
+/** The scheduling fields two copies of a review card are compared on when syncing devices. */
+export interface ReviewProgress {
+  reps: number;
+  lapses?: number;
+  lastReviewedAt?: string;
+}
+
+function reviewedAtMs(card: ReviewProgress): number {
+  const ms = card.lastReviewedAt ? Date.parse(card.lastReviewedAt) : NaN;
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+
+/**
+ * Picks the copy of a review card to keep when two devices disagree: the one reviewed most recently,
+ * then the one with more reviews. On a full tie the first (current) copy is kept.
+ */
+export function newerReviewCard<T extends ReviewProgress>(current: T, incoming: T): T {
+  const a = reviewedAtMs(current);
+  const b = reviewedAtMs(incoming);
+  if (b !== a) return b > a ? incoming : current;
+  const repsA = current.reps + (current.lapses ?? 0);
+  const repsB = incoming.reps + (incoming.lapses ?? 0);
+  return repsB > repsA ? incoming : current;
 }

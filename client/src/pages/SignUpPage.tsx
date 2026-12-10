@@ -4,7 +4,7 @@ import { AuthLayout } from "../components/auth/AuthLayout";
 import { AuthAlert, AuthDivider, AuthPasswordField, AuthTextField, GoogleButton } from "../components/auth/AuthFields";
 import { useAuth } from "../lib/auth-context";
 import { apiUrl } from "../lib/api-base";
-import { navigateHome, navigateTo, SIGN_IN_PATH } from "../lib/auth-nav";
+import { googleSignInPath, navigateAfterAuth, navigateTo, SIGN_IN_PATH } from "../lib/auth-nav";
 import { MIN_PASSWORD_LENGTH, validateEmail } from "../lib/password-strength";
 
 type Touched = { email: boolean; password: boolean; confirm: boolean };
@@ -20,7 +20,7 @@ export function SignUpPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (isSignedIn) navigateHome();
+    if (isSignedIn) navigateAfterAuth();
   }, [isSignedIn]);
 
   const emailError = touched.email ? validateEmail(email) : "";
@@ -39,7 +39,7 @@ export function SignUpPage() {
     setBusy(true);
     try {
       await register(email.trim(), password, displayName.trim() || undefined);
-      navigateHome();
+      navigateAfterAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign up failed.");
     } finally {
@@ -73,7 +73,7 @@ export function SignUpPage() {
         <>
           <GoogleButton
             label="Sign up with Google"
-            onClick={() => (window.location.href = apiUrl("/api/auth/google"))}
+            onClick={() => (window.location.href = apiUrl(googleSignInPath()))}
           />
           <AuthDivider>or sign up with email</AuthDivider>
         </>

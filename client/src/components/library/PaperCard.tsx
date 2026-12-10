@@ -1,30 +1,39 @@
 import type { Paper } from "@decodoc/shared";
 import { detectDomain } from "@decodoc/shared";
+import { cn } from "../../lib/utils";
 import { CardSpotlight } from "../ui/aceternity/card-spotlight";
 
 type PaperCardProps = {
   paper: Paper;
   onOpen: (paper: Paper) => void;
+  /** When set, the card toggles selection (compare mode) instead of opening the paper. */
+  selection?: { selected: boolean; disabled: boolean; onToggle: (paper: Paper) => void };
 };
 
-export function PaperCard({ paper, onOpen }: PaperCardProps) {
+export function PaperCard({ paper, onOpen, selection }: PaperCardProps) {
   const domain = detectDomain(paper.title, paper.abstract);
+  const activate = () => {
+    if (!selection) return onOpen(paper);
+    if (!selection.disabled || selection.selected) selection.onToggle(paper);
+  };
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      onOpen(paper);
+      activate();
     }
   }
 
   return (
     <CardSpotlight
-      className="cursor-pointer"
-      role="button"
+      className={cn("cursor-pointer", selection?.selected && "paper-card-selected", selection?.disabled && !selection.selected && "opacity-60")}
+      role={selection ? "checkbox" : "button"}
+      aria-checked={selection ? selection.selected : undefined}
+      aria-disabled={selection ? selection.disabled && !selection.selected : undefined}
       tabIndex={0}
-      onClick={() => onOpen(paper)}
+      onClick={activate}
       onKeyDown={handleKeyDown}
-      aria-label={`Open paper: ${paper.title}`}
+      aria-label={selection ? `Select for comparison: ${paper.title}` : `Open paper: ${paper.title}`}
     >
       <h3 className="text-body-lg font-semibold mb-2 line-clamp-2 [overflow-wrap:anywhere]">{paper.title}</h3>
       <p className="text-caption text-[var(--color-fossil-gray)] mb-3 line-clamp-2">

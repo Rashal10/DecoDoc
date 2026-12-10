@@ -145,7 +145,7 @@ export function FeatureBento() {
         <BentoGridItem
           className="md:col-span-2"
           title="Researcher Library"
-          description="Bookmark papers and revisit your last ten analyses — all stored locally in your browser."
+          description="Bookmark papers across devices and revisit your last 50 analyses."
           icon={<Archive className="h-5 w-5 text-[var(--color-fossil-gray)]" />}
           header={
             <BentoMediaHeader

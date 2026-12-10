@@ -1,6 +1,7 @@
-import type { Analysis, AnalyzeResponse, Paper, RelatedPaper, SearchResult } from "@decodoc/shared";
+import type { Analysis, AnalyzeResponse, ComparisonRow, Paper, RelatedPaper, SearchResult } from "@decodoc/shared";
 import { ApiError, type UsageStatus, authHeaders } from "./auth-api";
 import { apiUrl, getApiBaseUrl } from "./api-base";
+import type { ReviewCard } from "./srs";
 
 export { ApiError, getApiBaseUrl, apiUrl };
 export type { UsageStatus };
@@ -240,6 +241,22 @@ export const api = {
       { useActiveSignal: false }
     );
   },
+  /** Asks a question about a stored paper. Independent of any running analysis. */
+  ask(paperId: string, question: string, signal?: AbortSignal) {
+    return request<{ answer: string }>(
+      `/api/paper/${encodeURIComponent(paperId)}/ask`,
+      { method: "POST", body: JSON.stringify({ question }), signal },
+      { useActiveSignal: false }
+    );
+  },
+  /** Side-by-side scores for 2–4 papers the reader can open. */
+  compare(paperIds: string[], signal?: AbortSignal) {
+    return request<{ rows: ComparisonRow[] }>(
+      "/api/papers/compare",
+      { method: "POST", body: JSON.stringify({ paperIds }), signal },
+      { useActiveSignal: false }
+    );
+  },
   getBookmarks() {
     return request<{ bookmarks: Paper[] }>("/api/library/bookmarks", { method: "GET" }, { useActiveSignal: false });
   },
@@ -247,6 +264,41 @@ export const api = {
     return request<{ bookmarks: Paper[]; bookmarked: boolean }>(
       `/api/library/bookmarks/${encodeURIComponent(paperId)}`,
       { method: "PUT" },
+      { useActiveSignal: false }
+    );
+  },
+  // --- Study sync (signed in only) ---
+  reviewCards() {
+    return request<{ cards: ReviewCard[] }>("/api/review/cards", { method: "GET" }, { useActiveSignal: false });
+  },
+  syncReviewCards(cards: ReviewCard[]) {
+    return request<{ cards: ReviewCard[] }>(
+      "/api/review/cards/sync",
+      { method: "POST", body: JSON.stringify({ cards }) },
+      { useActiveSignal: false }
+    );
+  },
+  putReviewCard(card: ReviewCard) {
+    return request<{ card: ReviewCard }>(
+      `/api/review/cards/${encodeURIComponent(card.id)}`,
+      { method: "PUT", body: JSON.stringify({ card }) },
+      { useActiveSignal: false }
+    );
+  },
+  deleteReviewPaper(paperId: string) {
+    return request<{ removed: number }>(
+      `/api/review/paper/${encodeURIComponent(paperId)}`,
+      { method: "DELETE" },
+      { useActiveSignal: false }
+    );
+  },
+  notes() {
+    return request<{ notes: Record<string, string> }>("/api/library/notes", { method: "GET" }, { useActiveSignal: false });
+  },
+  saveNote(paperId: string, note: string) {
+    return request<{ paperId: string; note: string }>(
+      `/api/library/notes/${encodeURIComponent(paperId)}`,
+      { method: "PUT", body: JSON.stringify({ note }) },
       { useActiveSignal: false }
     );
   },

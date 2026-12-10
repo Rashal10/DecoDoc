@@ -11,6 +11,8 @@
     /* Surfaces */
     --color-surface: rgba(255, 255, 255, 0.72);
     --color-surface-solid: #ffffff;
+    /* Hero spotlight glow: the paper tone in light mode, a soft light glow in dark mode. */
+    --color-hero-glow: var(--color-blush-paper);
     --color-border: rgba(10, 10, 10, 0.08);
     --color-border-strong: rgba(10, 10, 10, 0.14);
     --color-border-hover: rgba(10, 10, 10, 0.26);
@@ -91,6 +93,7 @@
 
     --color-surface: rgba(28, 26, 24, 0.72);
     --color-surface-solid: #1a1816;
+    --color-hero-glow: var(--color-carbon-ink);
     --color-border: rgba(255, 255, 255, 0.08);
     --color-border-strong: rgba(255, 255, 255, 0.14);
     --color-border-hover: rgba(255, 255, 255, 0.26);

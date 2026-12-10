@@ -41,3 +41,22 @@ export async function extractPdfTextFromBytes(data: Uint8Array): Promise<string>
   const note = pageCount > MAX_PDF_PAGES ? `[First ${MAX_PDF_PAGES} of ${pageCount} pages extracted for analysis.]` : undefined;
   return limitExtractedText(pages.join("\n\n"), note);
 }
+
+/**
+ * The browser extracts the PDF text before uploading. Re-running extraction on the server doubles
+ * the CPU and memory cost, so it only happens when the browser text is missing or too short.
+ */
+export async function uploadText(
+  bytes: Uint8Array,
+  clientText: string,
+  extract: (data: Uint8Array) => Promise<string> = extractPdfTextFromBytes
+): Promise<string> {
+  if (clientText.trim().length >= MIN_PDF_TEXT_CHARS) return choosePdfText("", clientText);
+  let serverText = "";
+  try {
+    serverText = await extract(bytes);
+  } catch (error) {
+    console.warn("Server PDF extraction failed:", error);
+  }
+  return choosePdfText(serverText, clientText);
+}

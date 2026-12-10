@@ -4,7 +4,7 @@ import { AuthLayout } from "../components/auth/AuthLayout";
 import { AuthAlert, AuthDivider, AuthPasswordField, AuthTextField, GoogleButton } from "../components/auth/AuthFields";
 import { useAuth } from "../lib/auth-context";
 import { apiUrl } from "../lib/api-base";
-import { FORGOT_PASSWORD_PATH, navigateHome, navigateTo, SIGN_UP_PATH } from "../lib/auth-nav";
+import { FORGOT_PASSWORD_PATH, googleSignInPath, navigateAfterAuth, navigateTo, SIGN_UP_PATH } from "../lib/auth-nav";
 import { validateEmail } from "../lib/password-strength";
 
 export function SignInPage() {
@@ -16,7 +16,7 @@ export function SignInPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (isSignedIn) navigateHome();
+    if (isSignedIn) navigateAfterAuth();
   }, [isSignedIn]);
 
   useEffect(() => {
@@ -40,7 +40,7 @@ export function SignInPage() {
     setBusy(true);
     try {
       await login(email.trim(), password);
-      navigateHome();
+      navigateAfterAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign in failed.");
     } finally {
@@ -72,7 +72,7 @@ export function SignInPage() {
 
       {googleEnabled ? (
         <>
-          <GoogleButton onClick={() => (window.location.href = apiUrl("/api/auth/google"))} />
+          <GoogleButton onClick={() => (window.location.href = apiUrl(googleSignInPath()))} />
           <AuthDivider>or sign in with email</AuthDivider>
         </>
       ) : null}

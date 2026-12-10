@@ -29,3 +29,21 @@ describe("parseCachedAnalysis", () => {
     expect(parseCachedAnalysis("{not json")).toBeNull();
   });
 });
+
+describe("vector helpers", () => {
+  it("parses pgvector text output", async () => {
+    const { parseVectorText } = await import("./db");
+    expect(parseVectorText("[1,0.5,-2e-05]")).toEqual([1, 0.5, -2e-5]);
+    expect(parseVectorText(null)).toBeNull();
+    expect(parseVectorText("[1,\"x\"]")).toBeNull();
+    expect(parseVectorText("not a vector")).toBeNull();
+  });
+
+  it("recognises missing vector support even when the driver error is wrapped", async () => {
+    const { isMissingVectorSupport, isUniqueViolation } = await import("./db");
+    const wrapped = new Error("Failed query", { cause: { code: "42704", message: 'type "halfvec" does not exist' } });
+    expect(isMissingVectorSupport(wrapped)).toBe(true);
+    expect(isMissingVectorSupport({ code: "23505" })).toBe(false);
+    expect(isUniqueViolation(new Error("x", { cause: { code: "23505" } }))).toBe(true);
+  });
+});

@@ -1,5 +1,6 @@
 import { and, count, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
-import type { Analysis, Paper } from "@decodoc/shared";
+import type { Analysis, Paper, ReviewProgress } from "@decodoc/shared";
+import { newerReviewCard } from "@decodoc/shared";
 import { parseCachedAnalysis } from "./analysisCache";
 import { EMBEDDING_DIMENSIONS, toVectorLiteral } from "./embedding";
 import { getDb, getPool } from "./init-db";
@@ -13,6 +14,8 @@ import {
   papers,
   passwordResetTokens,
   userBookmarks,
+  userNotes,
+  userReviewCards,
   users,
 } from "./schema";
 
@@ -33,16 +36,6 @@ export type PaperOwnership = {
 
 const STALE_JOB_MS = 15 * 60 * 1000;
 
-export function isUniqueViolation(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && typeof current === "object" && !seen.has(current)) {
-    seen.add(current);
-    if ((current as { code?: string }).code === "23505") return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
 
 function rowToPaper(row: typeof papers.$inferSelect): Paper {
   return {
@@ -178,19 +171,38 @@ export async function getPaper(lookup: string): Promise<StoredPaper | null> {
 
 let vectorBackfillDone = false;
 
-function isMissingVectorSupport(error: unknown): boolean {
-  const code = (error as { code?: string }).code;
-  return code === "42703" || code === "42704" || code === "42883";
+function errorCodes(error: unknown): string[] {
+  const codes: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") codes.push(code);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return codes;
+}
+
+export function isUniqueViolation(error: unknown): boolean {
+  return errorCodes(error).includes("23505");
+}
+
+/** Undefined column (42703), undefined type such as halfvec (42704), or undefined function/operator (42883). */
+export function isMissingVectorSupport(error: unknown): boolean {
+  return errorCodes(error).some((code) => code === "42703" || code === "42704" || code === "42883");
 }
 
 async function backfillEmbeddingVectors(): Promise<boolean> {
   if (vectorBackfillDone) return true;
   try {
+    // Moves any JSONB-only public embeddings (written before migration 0005, or while the
+    // vector column was unavailable) into embedding_vec, and drops the JSONB copy.
     await getPool().query(
       `update papers
-       set embedding_vec = embedding::text::vector
+       set embedding_vec = embedding::text::vector,
+           embedding = null
        where visibility = 'public'
-         and embedding_vec is null
          and jsonb_typeof(embedding) = 'array'
          and jsonb_array_length(embedding) = $1`,
       [EMBEDDING_DIMENSIONS]
@@ -203,15 +215,25 @@ async function backfillEmbeddingVectors(): Promise<boolean> {
   }
 }
 
+/**
+ * Moves a freshly written JSONB embedding into embedding_vec and clears the JSONB copy, so each
+ * 3072-float vector is stored once. If the vector column is unavailable the JSONB copy stays and
+ * the in-memory similarity fallback keeps working.
+ */
 export async function syncPaperEmbeddingVector(paperId: string): Promise<void> {
   try {
     await getPool().query(
       `update papers
        set embedding_vec = case
-         when embedding is null then null
-         when jsonb_typeof(embedding) = 'array' and jsonb_array_length(embedding) = $2 then embedding::text::vector
-         else null
-       end
+             when visibility = 'private' then null
+             when embedding is null then embedding_vec
+             when jsonb_typeof(embedding) = 'array' and jsonb_array_length(embedding) = $2 then embedding::text::vector
+             else null
+           end,
+           embedding = case
+             when visibility <> 'private' and jsonb_typeof(embedding) = 'array' and jsonb_array_length(embedding) = $2 then null
+             else embedding
+           end
        where id = $1`,
       [paperId, EMBEDDING_DIMENSIONS]
     );
@@ -240,6 +262,24 @@ type VectorSearchRow = {
   score: number | string;
 };
 
+// Search through the halfvec(3072) HNSW index from migration 0005. Older pgvector builds without
+// halfvec fall back to an exact scan over vector(3072).
+let halfvecSearchSupported = true;
+
+const HALFVEC_DISTANCE = "embedding_vec::halfvec(3072) <=> $1::halfvec(3072)";
+const VECTOR_DISTANCE = "embedding_vec <=> $1::vector";
+
+function vectorSearchSql(distance: string): string {
+  return `select id, title, authors, abstract, year, venue, arxiv_id, doi, url, citation_count, created_at,
+                 1 - (${distance}) as score
+          from papers
+          where visibility = 'public'
+            and embedding_vec is not null
+            and ($2::text is null or id <> $2)
+          order by ${distance}
+          limit $3`;
+}
+
 export async function searchPublicByVector(
   embedding: number[],
   limit: number,
@@ -249,18 +289,19 @@ export async function searchPublicByVector(
   if (!literal) return null;
   if (!(await backfillEmbeddingVectors())) return null;
 
+  const params = [literal, excludeId ?? null, Math.min(Math.max(limit, 1), 24)];
   try {
-    const result = await getPool().query<VectorSearchRow>(
-      `select id, title, authors, abstract, year, venue, arxiv_id, doi, url, citation_count, created_at,
-              1 - (embedding_vec <=> $1::vector) as score
-       from papers
-       where visibility = 'public'
-         and embedding_vec is not null
-         and ($2::text is null or id <> $2)
-       order by embedding_vec <=> $1::vector
-       limit $3`,
-      [literal, excludeId ?? null, Math.min(Math.max(limit, 1), 24)]
-    );
+    let result;
+    if (halfvecSearchSupported) {
+      try {
+        result = await getPool().query<VectorSearchRow>(vectorSearchSql(HALFVEC_DISTANCE), params);
+      } catch (error) {
+        if (!isMissingVectorSupport(error)) throw error;
+        halfvecSearchSupported = false;
+        console.warn("halfvec is not supported by this pgvector build; using exact vector search.");
+      }
+    }
+    result ??= await getPool().query<VectorSearchRow>(vectorSearchSql(VECTOR_DISTANCE), params);
     return result.rows.map((row) => ({
       id: row.id,
       title: row.title,
@@ -281,9 +322,31 @@ export async function searchPublicByVector(
   }
 }
 
+/** pgvector prints vectors as "[1,2,3]", which is valid JSON. */
+export function parseVectorText(value: unknown): number[] | null {
+  if (typeof value !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "number") ? (parsed as number[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getPaperEmbedding(paperId: string): Promise<number[] | null> {
-  const db = getDb();
-  const rows = await db
+  try {
+    const result = await getPool().query<{ embedding: unknown; vec: string | null }>(
+      "select embedding, embedding_vec::text as vec from papers where id = $1 limit 1",
+      [paperId]
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    if (Array.isArray(row.embedding)) return row.embedding as number[];
+    return parseVectorText(row.vec);
+  } catch (error) {
+    if (!isMissingVectorSupport(error)) throw error;
+  }
+  const rows = await getDb()
     .select({ embedding: papers.embedding })
     .from(papers)
     .where(eq(papers.id, paperId))
@@ -308,18 +371,28 @@ export async function getAnalysis(paperId: string): Promise<Analysis | null> {
   return record?.analysis ?? null;
 }
 
+/** In-memory fallback source for similarity search when vector search is unavailable. */
 export async function listPublicEmbeddedPapers(): Promise<Array<Paper & { embedding: number[] }>> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(papers)
-    .where(and(eq(papers.visibility, "public"), isNotNull(papers.embedding)));
-  return rows
-    .filter((row) => Array.isArray(row.embedding))
-    .map((row) => ({
-      ...rowToPaper(row),
-      embedding: row.embedding as number[],
-    }));
+  let rows: Array<typeof papers.$inferSelect & { vec?: string | null }>;
+  try {
+    const result = await getDb()
+      .select({ paper: papers, vec: sql<string | null>`${sql.raw("embedding_vec")}::text` })
+      .from(papers)
+      .where(
+        and(eq(papers.visibility, "public"), or(isNotNull(papers.embedding), sql`${sql.raw("embedding_vec")} is not null`))
+      );
+    rows = result.map((r) => ({ ...r.paper, vec: r.vec }));
+  } catch (error) {
+    if (!isMissingVectorSupport(error)) throw error;
+    rows = await getDb()
+      .select()
+      .from(papers)
+      .where(and(eq(papers.visibility, "public"), isNotNull(papers.embedding)));
+  }
+  return rows.flatMap((row) => {
+    const embedding = Array.isArray(row.embedding) ? (row.embedding as number[]) : parseVectorText(row.vec);
+    return embedding ? [{ ...rowToPaper(row), embedding }] : [];
+  });
 }
 
 // --- Users ---
@@ -469,12 +542,31 @@ export async function getAnonymousSession(sessionId: string) {
   return session;
 }
 
-export async function incrementAnonymousCount(sessionId: string) {
-  const db = getDb();
-  await db
-    .update(anonymousSessions)
-    .set({ analysisCount: sql`${anonymousSessions.analysisCount} + 1` })
-    .where(eq(anonymousSessions.id, sessionId));
+/**
+ * Moves private papers and jobs created by an anonymous session onto an account,
+ * so they stay readable after the session cookie expires or on another device.
+ */
+export async function claimAnonymousOwnership(sessionId: string, userId: string): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(papers)
+      .set({ ownerUserId: userId, ownerSessionId: null, updatedAt: sql`now()` })
+      .where(and(eq(papers.ownerSessionId, sessionId), isNull(papers.ownerUserId)));
+    await tx
+      .update(analysisJobs)
+      .set({ ownerUserId: userId, ownerSessionId: null })
+      .where(and(eq(analysisJobs.ownerSessionId, sessionId), isNull(analysisJobs.ownerUserId)));
+  });
+}
+
+/** Deletes expired anonymous sessions and expired or used password reset tokens. */
+export async function pruneExpiredRecords(): Promise<{ sessions: number; resetTokens: number }> {
+  const pool = getPool();
+  const sessions = await pool.query("delete from anonymous_sessions where expires_at < now()");
+  const resetTokens = await pool.query(
+    "delete from password_reset_tokens where expires_at < now() or used_at is not null"
+  );
+  return { sessions: sessions.rowCount ?? 0, resetTokens: resetTokens.rowCount ?? 0 };
 }
 
 // --- Usage tracking ---
@@ -702,12 +794,16 @@ export async function claimJobForResume(jobId: string): Promise<ResumableJob | n
 
 export async function touchAnalysisJob(id: string): Promise<void> {
   await getPool().query(
-    `update analysis_jobs set updated_at = now() where id = $1 and status = 'running'`,
+    `update analysis_jobs set updated_at = now() where id = $1 and status in ('queued', 'running')`,
     [id]
   );
 }
 
-export async function markAnalysisJob(id: string, status: "running" | "done" | "failed", error?: string | null) {
+export async function markAnalysisJob(
+  id: string,
+  status: "queued" | "running" | "done" | "failed",
+  error?: string | null
+) {
   await getDb()
     .update(analysisJobs)
     .set({ status, error: error ?? null, updatedAt: new Date() })
@@ -805,4 +901,101 @@ export async function consumePasswordResetToken(tokenId: string, userId: string,
     await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
     return user ?? null;
   });
+}
+
+// --- Study sync: review cards and notes ---
+
+/** A client review card. The server only relies on these fields; the rest is stored as sent. */
+export type SyncedReviewCard = ReviewProgress & { id: string; paperId: string } & Record<string, unknown>;
+
+function reviewedAtDate(card: SyncedReviewCard): Date | null {
+  if (!card.lastReviewedAt) return null;
+  const date = new Date(card.lastReviewedAt);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export async function getUserReviewCards(userId: string): Promise<SyncedReviewCard[]> {
+  const rows = await getDb()
+    .select({ card: userReviewCards.card })
+    .from(userReviewCards)
+    .where(eq(userReviewCards.userId, userId));
+  return rows.map((row) => row.card as SyncedReviewCard);
+}
+
+/**
+ * Merges cards from a device into the account. For each card id the newer copy wins (see
+ * newerReviewCard), so a stale device can never roll back progress made elsewhere.
+ * Returns the account's full deck after the merge.
+ */
+export async function mergeUserReviewCards(userId: string, incoming: SyncedReviewCard[]): Promise<SyncedReviewCard[]> {
+  if (incoming.length > 0) {
+    await getDb().transaction(async (tx) => {
+      const ids = [...new Set(incoming.map((card) => card.id))];
+      const existingRows = await tx
+        .select({ cardId: userReviewCards.cardId, card: userReviewCards.card })
+        .from(userReviewCards)
+        .where(and(eq(userReviewCards.userId, userId), inArray(userReviewCards.cardId, ids)));
+      const winners = new Map(existingRows.map((row) => [row.cardId, row.card as SyncedReviewCard]));
+      const changed = new Map<string, SyncedReviewCard>();
+      for (const card of incoming) {
+        const current = winners.get(card.id);
+        const winner = current ? newerReviewCard(current, card) : card;
+        if (winner !== current) {
+          winners.set(card.id, winner);
+          changed.set(card.id, winner);
+        }
+      }
+      for (const card of changed.values()) {
+        const values = {
+          userId,
+          cardId: card.id,
+          paperId: card.paperId,
+          card,
+          reps: Math.max(0, Math.floor(Number(card.reps) || 0)),
+          lastReviewedAt: reviewedAtDate(card),
+          updatedAt: new Date(),
+        };
+        await tx
+          .insert(userReviewCards)
+          .values(values)
+          .onConflictDoUpdate({
+            target: [userReviewCards.userId, userReviewCards.cardId],
+            set: { paperId: values.paperId, card, reps: values.reps, lastReviewedAt: values.lastReviewedAt, updatedAt: values.updatedAt },
+          });
+      }
+    });
+  }
+  return getUserReviewCards(userId);
+}
+
+export async function deleteUserReviewCardsForPaper(userId: string, paperId: string): Promise<number> {
+  const deleted = await getDb()
+    .delete(userReviewCards)
+    .where(and(eq(userReviewCards.userId, userId), eq(userReviewCards.paperId, paperId)))
+    .returning({ cardId: userReviewCards.cardId });
+  return deleted.length;
+}
+
+export async function getUserNotes(userId: string): Promise<Record<string, string>> {
+  const rows = await getDb()
+    .select({ paperId: userNotes.paperId, note: userNotes.note })
+    .from(userNotes)
+    .where(eq(userNotes.userId, userId));
+  return Object.fromEntries(rows.map((row) => [row.paperId, row.note]));
+}
+
+/** Saves a note; an empty note deletes it. */
+export async function saveUserNote(userId: string, paperId: string, note: string): Promise<void> {
+  const db = getDb();
+  if (!note.trim()) {
+    await db.delete(userNotes).where(and(eq(userNotes.userId, userId), eq(userNotes.paperId, paperId)));
+    return;
+  }
+  await db
+    .insert(userNotes)
+    .values({ userId, paperId, note, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: [userNotes.userId, userNotes.paperId],
+      set: { note, updatedAt: new Date() },
+    });
 }

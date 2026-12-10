@@ -55,3 +55,24 @@ describe("enrichSemanticScholar", () => {
     expect(enriched.authors).toEqual(crossrefPaper.authors);
   });
 });
+
+describe("detectPaperIdentifiers", () => {
+  it("reads the arXiv stamp from an uploaded PDF's first page", async () => {
+    const { detectPaperIdentifiers } = await import("./sources");
+    const text = "arXiv:1706.03762v7 [cs.CL] 2 Aug 2023\nAttention Is All You Need\nAshish Vaswani";
+    expect(detectPaperIdentifiers(text)).toEqual({ arxivId: "1706.03762" });
+  });
+
+  it("reads a DOI and trims trailing punctuation", async () => {
+    const { detectPaperIdentifiers } = await import("./sources");
+    expect(detectPaperIdentifiers("Published in Nature. https://doi.org/10.1038/S41586-021-03819-2.")).toEqual({
+      doi: "10.1038/s41586-021-03819-2",
+    });
+  });
+
+  it("ignores identifiers that only appear in the reference list", async () => {
+    const { detectPaperIdentifiers } = await import("./sources");
+    const text = `${"Body text. ".repeat(500)}\nReferences\n[1] arXiv:1512.03385`;
+    expect(detectPaperIdentifiers(text)).toEqual({});
+  });
+});

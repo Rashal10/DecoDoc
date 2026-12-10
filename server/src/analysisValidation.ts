@@ -38,12 +38,63 @@ function sentenceHasUngroundedClaims(sentence: string, corpus: string): boolean 
     if (num && !corpusContainsNumber(corpus, num)) return true;
   }
 
-  const capsTokens = sentence.match(/\b[A-Z]{5,}\b/g) ?? [];
-  for (const token of capsTokens) {
-    if (!corpus.includes(token.toLowerCase())) return true;
-  }
+  // A name the paper never mentions is only a problem when the sentence uses it to claim a result
+  // ("outperformed baselines on FOOBAR", "trained on the FOOBAR dataset"). Mentioning a standard
+  // term like MNIST or RLHF in passing is fine.
+  if (CLAIM_CONTEXT.test(sentence) && ungroundedNames(sentence, corpus).length > 0) return true;
 
   return false;
+}
+
+// Uppercase acronyms, optionally with digits or hyphenated parts: MNIST, GPT-4, SA-1B, CIFAR-10.
+const UPPERCASE_NAME = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b/g;
+
+// Words that turn a mention into an evaluative or empirical claim.
+const CLAIM_CONTEXT =
+  /\d|\b(?:outperform\w*|surpass\w*|beat(?:s|ing)?|state[- ]of[- ]the[- ]art|sota|achiev\w*|scor\w*|benchmark\w*|dataset\w*|evaluat\w*|tested on|trained on|fine-?tuned on|improv\w*|accuracy|baseline\w*)\b/i;
+
+/** Widely used acronyms, benchmarks and models, plus all-caps words the analysis prompt itself uses. */
+const KNOWN_TERMS = new Set([
+  // ML datasets, benchmarks and metrics
+  "MNIST", "CIFAR", "IMAGENET", "COCO", "GLUE", "SUPERGLUE", "SQUAD", "MMLU", "HELLASWAG", "WMT", "ROUGE",
+  "BLEU", "METEOR", "CIDER", "FID", "AUC", "ROC", "MSE", "RMSE", "MAE", "IOU", "PSNR", "SSIM", "WER",
+  "PASCAL", "VOC", "KITTI", "LAION", "MSMARCO", "HUMANEVAL", "GSM8K", "ARC", "NLI", "SNLI", "MNLI",
+  // Models and methods
+  "BERT", "GPT", "LLAMA", "RLHF", "DPO", "PPO", "CLIP", "VIT", "RESNET", "VGG", "LSTM", "GRU", "CNN", "RNN",
+  "GAN", "GANS", "VAE", "MLP", "LORA", "SGD", "ADAM", "ADAMW", "BPE", "DQN", "MCTS", "YOLO", "UNET", "NERF",
+  "SAM", "DINO", "MOE", "RAG", "LLM", "LLMS", "VLM", "NLP", "SVM", "PCA", "KNN", "BERTSCORE",
+  // Computing
+  "API", "APIS", "GPU", "GPUS", "TPU", "TPUS", "CPU", "CUDA", "FLOPS", "FLOP", "JSON", "HTTP", "SQL",
+  // Science and maths
+  "CRISPR", "DNA", "RNA", "MRNA", "PCR", "MRI", "FMRI", "EEG", "ECG", "PDE", "PDES", "ODE", "ODES", "FFT",
+  "HIV", "COVID", "SARS", "WHO", "NASA", "LIGO", "QED", "QCD", "ATP", "PPI",
+  // Prompt vocabulary and emphasis
+  "READ", "NOW", "SKIM", "SKIP", "LATER", "HIGH", "MODERATE", "LOW", "TLDR", "NOTE", "NOT", "AND", "THE",
+  "ONLY", "MUST", "VERY", "ALL", "NEW", "BEST", "SOTA", "ELI5",
+]);
+
+function isKnownTerm(token: string): boolean {
+  if (KNOWN_TERMS.has(token)) return true;
+  // GPT-4, CIFAR-10, LLAMA-2: judge by the family name.
+  const family = token.split("-")[0] ?? token;
+  return KNOWN_TERMS.has(family.replace(/\d+$/, ""));
+}
+
+/** Uppercase names (4+ letters) in the sentence that neither the paper nor the allowlist contain. */
+export function ungroundedNames(sentence: string, corpus: string): string[] {
+  const tokens = sentence.match(UPPERCASE_NAME) ?? [];
+  return tokens.filter((token) => {
+    const letters = token.replace(/[^A-Z]/g, "");
+    if (letters.length < 4) return false;
+    if (isKnownTerm(token)) return false;
+    return !corpus.includes(token.toLowerCase());
+  });
+}
+
+function stripUngrounded(sentence: string, corpus: string): string {
+  let out = sentence.replace(/\b\d+(?:\.\d+)?\s*%/g, "");
+  for (const name of ungroundedNames(out, corpus)) out = out.split(name).join("");
+  return out.replace(/\s{2,}/g, " ").trim();
 }
 
 export function sanitizeGroundedText(text: string, corpus: string): string {
@@ -56,7 +107,7 @@ export function sanitizeGroundedText(text: string, corpus: string): string {
   if (kept.length === 0) {
     const first = sentences[0] ?? "";
     return sentenceHasUngroundedClaims(first, corpus)
-      ? first.replace(/\b\d+(?:\.\d+)?\s*%/g, "").replace(/\b[A-Z]{5,}\b/g, "").replace(/\s{2,}/g, " ").trim()
+      ? stripUngrounded(first, corpus)
       : first;
   }
   return kept.join(" ").trim();
@@ -105,6 +156,25 @@ const STARTER_CODE_TYPO_FIXES: Array<[RegExp, string]> = [
   [/torch\.from_numpy\(/g, "torch.from_numpy("]
 ];
 
+const STRING_LITERALS = /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g;
+
+/** Rough truncation check: unclosed brackets or a dangling last line mean the model was cut off. */
+export function looksTruncated(code: string, lang = ""): boolean {
+  const trimmed = code.trimEnd();
+  const lastLine = trimmed.split("\n").pop() ?? "";
+  // A lone "..." line is Python's Ellipsis placeholder; "..." after code means the output stopped.
+  if (/(?:\.\.\.|…)$/.test(lastLine) && !/^\s*\.\.\.\s*$/.test(lastLine)) return true;
+  if (/[,([{=+\\]$/.test(trimmed)) return true;
+  if ((trimmed.match(/"""/g)?.length ?? 0) % 2 === 1) return true;
+  if ((trimmed.match(/'''/g)?.length ?? 0) % 2 === 1) return true;
+
+  let body = trimmed.replace(STRING_LITERALS, "");
+  body = body.replace(/#.*$/gm, "");
+  if (!/^py/i.test(lang)) body = body.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const pairs: Array<[string, string]> = [["(", ")"], ["[", "]"], ["{", "}"]];
+  return pairs.some(([open, close]) => body.split(open).length > body.split(close).length);
+}
+
 export function sanitizeStarterCode(blocks: StarterCodeBlock[]): StarterCodeBlock[] {
   return blocks
     .map((block) => {
@@ -117,11 +187,9 @@ export function sanitizeStarterCode(blocks: StarterCodeBlock[]): StarterCodeBloc
     .filter((block) => {
       const code = block.code ?? "";
       if (!code.trim()) return false;
+      // Hallucinated API names the typo fixes could not repair.
       if (/ized_registry|_ized_/.test(code)) return false;
-      if (/import\s+\w+\s+from\s+['"][^'"]+['"]/.test(code) === false && code.includes("import ")) {
-        return true;
-      }
-      return true;
+      return !looksTruncated(code, block.lang);
     });
 }
 

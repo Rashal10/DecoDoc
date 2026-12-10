@@ -7,12 +7,15 @@ import { LOADING_MESSAGES } from "./lib/app-utils";
 import { navigatePage, navigatePaper, parseAppRoute } from "./lib/routes";
 import { useAnalysis } from "./hooks/use-analysis";
 import { useLibrary } from "./hooks/use-library";
+import { useStudySync } from "./hooks/use-study-sync";
 import { LoginRequiredModal } from "./components/auth/LoginRequiredModal";
 import { AnalysisLoadingOverlay } from "./components/ui/analysis-loading-overlay";
 import { AppShell } from "./layouts/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { PaperDetailPage } from "./pages/PaperDetailPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+import { PaperDetailSkeleton } from "./pages/PaperDetailSkeleton";
 import { ReviewPage } from "./pages/ReviewPage";
 import { SearchPage } from "./pages/SearchPage";
 
@@ -22,6 +25,7 @@ export function App() {
   const [usage, setUsage] = useState<UsageStatus | null>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const library = useLibrary(isSignedIn);
+  useStudySync(isSignedIn);
 
   const refreshUsage = useCallback(async () => {
     try {
@@ -50,16 +54,17 @@ export function App() {
     onLoginRequired: () => setLoginModalOpen(true),
   });
 
-  const { result, busy, openPaper } = analysis;
+  const { result, busy, loadingPaperId, openPaper } = analysis;
   const routePaperId = route.page === "paper" ? route.paperId : null;
+  const loadedPaperId = result?.paper.id ?? null;
 
-  // Load the paper named in the URL (deep links, back/forward, library clicks).
+  // Load the paper named in the URL (deep links, back/forward, library clicks). A running analysis
+  // navigates to its own paper when it finishes, so nothing is fetched while one is in flight.
   useEffect(() => {
     if (!routePaperId || busy) return;
-    if (result?.paper.id === routePaperId) return;
+    if (loadedPaperId === routePaperId || loadingPaperId === routePaperId) return;
     void openPaper(routePaperId);
-    // `busy` and `result` are read as guards only, so they are left out of the deps on purpose.
-  }, [routePaperId, openPaper]);
+  }, [routePaperId, busy, loadedPaperId, loadingPaperId, openPaper]);
 
   const activeResult = result && routePaperId === result.paper.id ? result : null;
 
@@ -91,11 +96,16 @@ export function App() {
 
         {route.page === "review" && <ReviewPage />}
 
+        {route.page === "not-found" && <NotFoundPage onNavigateHome={() => navigatePage("home")} />}
+
+        {route.page === "paper" && !activeResult && <PaperDetailSkeleton />}
+
         {route.page === "paper" && activeResult && (
           <PaperDetailPage
             key={activeResult.paper.id}
             result={activeResult}
             isBookmarked={library.saved.some((p) => p.id === activeResult.paper.id)}
+            isSignedIn={isSignedIn}
             onToggleBookmark={() => void library.toggleBookmark(activeResult.paper)}
             onBack={() => navigatePage("library")}
           />

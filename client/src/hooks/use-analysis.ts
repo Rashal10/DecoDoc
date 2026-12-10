@@ -22,7 +22,7 @@ import {
   type InputMode,
 } from "../lib/app-utils";
 import { extractPdfText } from "../lib/pdf";
-import { navigatePage, navigatePaper } from "../lib/routes";
+import { navigatePage, navigatePaper, replacePaperPath } from "../lib/routes";
 
 function verifyAnalyzeResponse(mode: InputMode, value: string, response: AnalyzeResponse): void {
   if (mode !== "arxiv") return;
@@ -48,7 +48,9 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
   const [value, setValue] = useState("1706.03762");
   const [pdf, setPdf] = useState<File | null>(null);
   const [abstractTitle, setAbstractTitle] = useState("");
+  // `busy` is a new analysis (full-screen overlay); `loadingPaperId` is opening a stored one (inline skeleton).
   const [busy, setBusy] = useState(false);
+  const [loadingPaperId, setLoadingPaperId] = useState<string | null>(null);
   const [stage, setStage] = useState<BusyStage>("idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
@@ -77,6 +79,7 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
     async (analyzeMode: InputMode, analyzeValue: string, analyzeTitle?: string, analyzePdf?: File | null) => {
       const seq = ++requestSeq.current;
       setBusy(true);
+      setLoadingPaperId(null);
       setError("");
       const timeout = analyzeMode === "pdf" ? PDF_UPLOAD_TIMEOUT_MS : ANALYZE_TIMEOUT_MS;
       const signal = beginAnalysisSession(timeout);
@@ -132,44 +135,44 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
     [finish]
   );
 
-  /** Loads a stored analysis. Returns false when it couldn't be opened. */
-  const openPaper = useCallback(
-    async (id: string) => {
-      const seq = ++requestSeq.current;
-      setBusy(true);
-      setError("");
-      beginAnalysisSession(ANALYZE_TIMEOUT_MS);
-      try {
-        const res = await api.paper(id);
-        if (seq !== requestSeq.current) return;
-        if (!res.analysis) {
-          setError("Analysis not found for this paper.");
-          setResult(null);
-          navigatePage("home");
-          return;
-        }
-        const response: AnalyzeResponse = { paper: res.paper, analysis: res.analysis };
-        setResult(response);
-        await callbacks.current.onResult(response);
-      } catch (err) {
-        if (seq !== requestSeq.current) return;
-        if (err instanceof Error && err.message === ANALYSIS_CANCELLED) return;
-        setError(err instanceof Error ? friendlyError(err.message) : "Failed to load paper details");
+  /** Loads a stored analysis for a deep link, back/forward, or a library click. */
+  const openPaper = useCallback(async (id: string) => {
+    const seq = ++requestSeq.current;
+    setLoadingPaperId(id);
+    setError("");
+    beginAnalysisSession(ANALYZE_TIMEOUT_MS);
+    try {
+      const res = await api.paper(id);
+      if (seq !== requestSeq.current) return;
+      if (!res.analysis) {
+        setError("Analysis not found for this paper.");
         setResult(null);
         navigatePage("home");
-      } finally {
-        endAnalysisSession();
-        if (seq === requestSeq.current) setBusy(false);
+        return;
       }
-    },
-    []
-  );
+      const response: AnalyzeResponse = { paper: res.paper, analysis: res.analysis };
+      setResult(response);
+      // "/paper/1706.03762" resolves to "arxiv:1706.03762"; keep the URL on the canonical id.
+      if (res.paper.id !== id) replacePaperPath(res.paper.id);
+      await callbacks.current.onResult(response);
+    } catch (err) {
+      if (seq !== requestSeq.current) return;
+      if (err instanceof Error && err.message === ANALYSIS_CANCELLED) return;
+      setError(err instanceof Error ? friendlyError(err.message) : "Failed to load paper details");
+      setResult(null);
+      navigatePage("home");
+    } finally {
+      endAnalysisSession();
+      if (seq === requestSeq.current) setLoadingPaperId(null);
+    }
+  }, []);
 
   const stop = useCallback(() => {
     ++requestSeq.current;
     cancelActiveAnalysis();
     endAnalysisSession();
     setBusy(false);
+    setLoadingPaperId(null);
     setStage("idle");
   }, []);
 
@@ -196,6 +199,7 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
   return {
     form: { mode, setMode, value, setValue, pdf, setPdf, abstractTitle, setAbstractTitle },
     busy,
+    loadingPaperId,
     stage,
     error,
     result,

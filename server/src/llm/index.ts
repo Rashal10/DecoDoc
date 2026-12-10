@@ -1,5 +1,6 @@
 import type { Schema } from "@google/generative-ai";
 import { config } from "../config";
+import { errorFields, logEvent } from "../logger";
 import { createGeminiProvider } from "./gemini";
 import { createGroqProvider, createOpenRouterProvider } from "./openai-compat";
 import type { LlmProvider } from "./types";
@@ -66,13 +67,23 @@ async function runWithFallback(
   }
 
   const errors: string[] = [];
-  for (const provider of providers) {
+  for (const [index, provider] of providers.entries()) {
+    if (index > 0) logEvent("llm_fallback", { from: providers[index - 1]?.name, to: provider.name }, "warn");
     for (let attempt = 0; attempt < 3; attempt++) {
+      const started = performance.now();
       try {
-        return await run(provider);
+        const output = await run(provider);
+        logEvent("llm_call", { provider: provider.name, attempt, ok: true, ms: Math.round(performance.now() - started) });
+        return output;
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        if (isRetryableError(error) && attempt < 2) {
+        const retryable = isRetryableError(error);
+        logEvent(
+          "llm_call",
+          { provider: provider.name, attempt, ok: false, retryable, ms: Math.round(performance.now() - started), ...errorFields(error) },
+          "warn"
+        );
+        if (retryable && attempt < 2) {
           await sleep(1500 * (attempt + 1));
           continue;
         }

@@ -17,7 +17,6 @@
     "framer-motion": "^12.41.0",
     "idb-keyval": "^6.2.1",
     "lucide-react": "^0.477.0",
-    "motion": "^12.41.0",
     "opentype.js": "^2.0.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",

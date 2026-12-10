@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Eye, Lightbulb, PartyPopper, Repeat, Trash2 } from "lucide-react";
 import { downloadTextFile } from "../lib/export";
 import { rateReviewCard, removePaperFromReview, useReviewCards } from "../lib/review-store";
@@ -63,23 +63,27 @@ export function ReviewPage() {
   const dueNow = dueCards(cards, now).length;
   const reviewedToday = cards.filter((c) => isSameDay(c.lastReviewedAt, now)).length;
 
-  const rate = async (rating: Rating) => {
-    if (!current) return;
-    const id = current.id;
-    await rateReviewCard(id, rating);
-    setQueue((q) => {
-      const rest = (q ?? []).filter((x) => x !== id);
-      // Missed cards come back at the end of this session.
-      return rating === "again" ? [...rest, id] : rest;
-    });
-    setSessionDone((n) => n + 1);
-    setRevealed(false);
-    setShowHint(false);
-  };
+  const currentId = current?.id;
+  const rate = useCallback(
+    async (rating: Rating) => {
+      if (!currentId) return;
+      const id = currentId;
+      await rateReviewCard(id, rating);
+      setQueue((q) => {
+        const rest = (q ?? []).filter((x) => x !== id);
+        // Missed cards come back at the end of this session.
+        return rating === "again" ? [...rest, id] : rest;
+      });
+      setSessionDone((n) => n + 1);
+      setRevealed(false);
+      setShowHint(false);
+    },
+    [currentId]
+  );
 
   // Keyboard: Space/Enter reveals, 1–4 grade.
   useEffect(() => {
-    if (!current) return;
+    if (!currentId) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
@@ -99,7 +103,7 @@ export function ReviewPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [currentId, revealed, rate]);
 
   const exportAll = () => downloadTextFile(toAnkiTsv(cards), "decodoc-flashcards.txt", "text/tab-separated-values");
 

@@ -38,6 +38,8 @@ export const config = {
   apiPublicUrl: process.env.API_PUBLIC_URL ?? `http://localhost:${Number(process.env.PORT ?? 8787)}`,
   resendApiKey: process.env.RESEND_API_KEY ?? "",
   mailFrom: process.env.MAIL_FROM ?? "",
+  // Analyses generated at once by this process. Extra jobs wait as status = 'queued'.
+  maxConcurrentJobs: Math.max(1, Math.floor(Number(process.env.MAX_CONCURRENT_JOBS ?? 3)) || 3),
 };
 
 const DEV_JWT_SECRET = "dev-only-change-me-in-production";

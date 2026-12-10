@@ -9,7 +9,6 @@ import type {
   ComparisonRow,
   Paper,
   ResearchGap,
-  RoadmapNode,
   SubjectDomain
 } from "@decodoc/shared";
 import {
@@ -21,12 +20,7 @@ import {
 import { requireGeminiKey } from "./config";
 import { generateJson, generateText } from "./llm";
 import { validateAnalysis } from "./analysisValidation";
-import {
-  normalizeCitationGraph,
-  normalizeFutureDirections,
-  resolveCitationNetwork,
-  confirmAncestors
-} from "./citations";
+import { confirmAncestors, normalizeFutureDirections } from "./citations";
 
 function getDomainSystemPrompt(domain: SubjectDomain): string {
   const base =
@@ -266,26 +260,6 @@ const analysisSchema: Schema = {
   ]
 };
 
-const roadmapSchema: Schema = {
-  type: SchemaType.OBJECT,
-  properties: {
-    nodes: {
-      type: SchemaType.ARRAY,
-      items: {
-        type: SchemaType.OBJECT,
-        properties: {
-          id: { type: SchemaType.STRING },
-          title: { type: SchemaType.STRING },
-          description: { type: SchemaType.STRING },
-          level: { type: SchemaType.NUMBER }
-        },
-        required: ["id", "title", "description", "level"]
-      }
-    }
-  },
-  required: ["nodes"]
-};
-
 const compareSchema: Schema = {
   type: SchemaType.OBJECT,
   properties: {
@@ -309,107 +283,6 @@ const compareSchema: Schema = {
     }
   },
   required: ["rows"]
-};
-
-const gapsSchema: Schema = {
-  type: SchemaType.OBJECT,
-  properties: {
-    gaps: {
-      type: SchemaType.ARRAY,
-      items: {
-        type: SchemaType.OBJECT,
-        properties: {
-          title: { type: SchemaType.STRING },
-          category: { type: SchemaType.STRING },
-          description: { type: SchemaType.STRING },
-          evidence: { type: SchemaType.STRING },
-          opportunity: { type: SchemaType.STRING },
-          impact: { type: SchemaType.STRING },
-          difficulty: { type: SchemaType.STRING }
-        },
-        required: ["title", "category", "description", "evidence", "opportunity", "impact", "difficulty"]
-      }
-    },
-    openQuestions: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
-    futureDirections: {
-      type: SchemaType.ARRAY,
-      items: {
-        type: SchemaType.OBJECT,
-        properties: {
-          title: { type: SchemaType.STRING },
-          description: { type: SchemaType.STRING }
-        },
-        required: ["title", "description"]
-      }
-    }
-  },
-  required: ["gaps", "openQuestions", "futureDirections"]
-};
-
-const eli5Schema: Schema = {
-  type: SchemaType.OBJECT,
-  properties: {
-    eli5: { type: SchemaType.STRING },
-    eli12: { type: SchemaType.STRING },
-    eliUndergrad: { type: SchemaType.STRING },
-    eliPhD: { type: SchemaType.STRING }
-  },
-  required: ["eli5", "eli12", "eliUndergrad", "eliPhD"]
-};
-
-const citationsSchema: Schema = {
-  type: SchemaType.OBJECT,
-  properties: {
-    nodes: {
-      type: SchemaType.ARRAY,
-      items: {
-        type: SchemaType.OBJECT,
-        properties: {
-          id: { type: SchemaType.STRING },
-          title: { type: SchemaType.STRING },
-          authors: { type: SchemaType.STRING },
-          year: { type: SchemaType.NUMBER },
-          type: { type: SchemaType.STRING },
-          citationCount: { type: SchemaType.NUMBER }
-        },
-        required: ["id", "title", "authors", "year", "type", "citationCount"]
-      }
-    },
-    edges: {
-      type: SchemaType.ARRAY,
-      items: {
-        type: SchemaType.OBJECT,
-        properties: {
-          source: { type: SchemaType.STRING },
-          target: { type: SchemaType.STRING },
-          relationship: { type: SchemaType.STRING }
-        },
-        required: ["source", "target", "relationship"]
-      }
-    }
-  },
-  required: ["nodes", "edges"]
-};
-
-const flashcardsSchema: Schema = {
-  type: SchemaType.OBJECT,
-  properties: {
-    flashcards: {
-      type: SchemaType.ARRAY,
-      items: {
-        type: SchemaType.OBJECT,
-        properties: {
-          front: { type: SchemaType.STRING },
-          back: { type: SchemaType.STRING },
-          hint: { type: SchemaType.STRING },
-          category: { type: SchemaType.STRING },
-          difficulty: { type: SchemaType.STRING }
-        },
-        required: ["front", "back", "hint", "category", "difficulty"]
-      }
-    }
-  },
-  required: ["flashcards"]
 };
 
 const metadataSchema: Schema = {
@@ -587,13 +460,6 @@ export async function analyzePaper(paper: Paper, modelName?: string): Promise<An
   return validated;
 }
 
-export async function buildRoadmap(paper: Paper): Promise<RoadmapNode[]> {
-  const json = await generateJson(roadmapSchema, `Create a prerequisite learning roadmap for understanding this paper. Use 6-10 ordered nodes. Each node should be a specific, named concept — not vague topics. Include the core mathematical/algorithmic building blocks.
-Title: ${paper.title}
-Abstract: ${paper.abstract.slice(0, 12000)}`);
-  return (JSON.parse(json) as { nodes: RoadmapNode[] }).nodes;
-}
-
 export async function comparePapers(papers: Paper[]): Promise<ComparisonRow[]> {
   const json = await generateJson(compareSchema, `Compare these papers side-by-side on specific technical dimensions. Use score values from 0-100.
 ${papers.map((paper) => `ID: ${paper.id}\nTitle: ${paper.title}\nAbstract: ${paper.abstract.slice(0, 6000)}`).join("\n\n")}`);
@@ -608,114 +474,27 @@ ${papers.map((paper) => `ID: ${paper.id}\nTitle: ${paper.title}\nAbstract: ${pap
   }));
 }
 
-export async function answerPaperQuestion(paper: Paper, question: string): Promise<string> {
+export const MAX_QUESTION_CHARS = 500;
+
+export async function answerPaperQuestion(paper: Paper, question: string, analysis?: Analysis | null): Promise<string> {
+  const summary = analysis
+    ? `\nDecoDoc analysis of the paper:
+TL;DR: ${analysis.tldr}
+Method: ${analysis.method.lead}
+Results: ${analysis.results.lead}
+Limitations: ${analysis.limitations.lead}\n`
+    : "";
   const prompt = `You are a research analyst. Answer the user's question about this paper with technical precision. Reference specific details from the paper's content.
 
 Paper Title: ${paper.title}
 Abstract/Content:
-${paper.abstract}
+${paper.abstract.slice(0, 24_000)}
+${summary}
+User Question: ${question.slice(0, MAX_QUESTION_CHARS)}
 
-User Question: ${question}
-
-Provide a detailed, helpful, and technically accurate answer based on the paper's details. If you cannot answer from the abstract/content provided, use your broader knowledge of the paper if it is a well-known scientific work, but clearly state if you are relying on external knowledge.`;
+Answer in 1-3 short paragraphs, based on the paper's content. If the content above does not answer the question, say so plainly; if you add knowledge from outside the paper, say clearly that you are doing so. Never invent numbers, datasets or results.`;
 
   return generateText(prompt);
-}
-
-export async function findResearchGaps(paper: Paper): Promise<{ gaps: any[]; openQuestions: string[]; futureDirections: import("@decodoc/shared").FutureDirection[] }> {
-  const domain = detectDomain(paper.title, paper.abstract);
-  const systemPrompt = getDomainSystemPrompt(domain);
-  const json = await generateJson(gapsSchema, `${systemPrompt}
-
-Identify potential research gaps, open questions, and future directions for this research paper.
-
-Title: ${paper.title}
-Abstract: ${paper.abstract.slice(0, 12000)}`);
-  const parsed = JSON.parse(json);
-  return {
-    ...parsed,
-    futureDirections: normalizeFutureDirections(parsed.futureDirections)
-  };
-}
-
-export async function generateELI5(paper: Paper): Promise<{ eli5: string; eli12: string; eliUndergrad: string; eliPhD: string }> {
-  const domain = detectDomain(paper.title, paper.abstract);
-  const systemPrompt = getDomainSystemPrompt(domain);
-  const json = await generateJson(eli5Schema, `${systemPrompt}
-
-Explain this research paper at 4 different levels of complexity.
-
-Title: ${paper.title}
-Abstract: ${paper.abstract.slice(0, 12000)}
-
-Levels:
-- eli5: Explain Like I'm 5. Use a simple real-world analogy a child would understand. 2-3 sentences. NO technical jargon whatsoever.
-- eli12: Explain Like I'm 12. A middle schooler who knows basic science. Use simple analogies but can include some structure. 3-4 sentences.
-- eliUndergrad: Explain to an undergraduate student familiar with the field's basics. 4-5 sentences covering the key method and result.
-- eliPhD: Full technical summary for a PhD researcher. Include specific details, evaluation metrics, and limitations. 5-6 sentences.
-
-Make each explanation genuinely appropriate for its target audience.`);
-  return JSON.parse(json);
-}
-
-export async function buildCitationNetwork(paper: Paper): Promise<{
-  nodes: Array<{ id: string; title: string; authors: string; year: number; type: string; citationCount: number }>;
-  edges: Array<{ source: string; target: string; relationship: string }>;
-}> {
-  const resolved = await resolveCitationNetwork(paper);
-  if (resolved.nodes.some((node) => node.type !== "current")) return resolved;
-
-  const domain = detectDomain(paper.title, paper.abstract);
-  const systemPrompt = getDomainSystemPrompt(domain);
-  const json = await generateJson(citationsSchema, `${systemPrompt}
-
-Generate a citation network graph for this paper. Based on the abstract and title, infer the most likely foundational papers (references) and influenced works (citations).
-
-Title: ${paper.title}
-Authors: ${paper.authors.join(", ")}
-Year: ${paper.year ?? "unknown"}
-Abstract: ${paper.abstract.slice(0, 12000)}
-
-Generate:
-- nodes: 8-14 papers total including:
-  - The current paper itself (type: "current")
-  - 4-6 foundational papers it builds on (type: "reference") — use real paper names from the domain
-  - 3-5 papers it influenced or that cite it (type: "citation") — use real or plausible papers
-  - citationCount should be realistic estimates
-- edges: connections between nodes showing citation relationships
-  - relationship: brief label like "builds on", "extends", "contrasts with", "applied by"
-
-Use the paper's actual domain and methods to infer realistic related works.`);
-  return normalizeCitationGraph(JSON.parse(json), paper);
-}
-
-export async function generateFlashcards(paper: Paper): Promise<Array<{
-  front: string;
-  back: string;
-  category: string;
-  difficulty: string;
-}>> {
-  const domain = detectDomain(paper.title, paper.abstract);
-  const systemPrompt = getDomainSystemPrompt(domain);
-  const json = await generateJson(flashcardsSchema, `${systemPrompt}
-
-Generate comprehensive study flashcards for this research paper.
-
-Title: ${paper.title}
-Authors: ${paper.authors.join(", ")}
-Abstract: ${paper.abstract.slice(0, 16000)}
-
-Create 14-16 flashcards covering key definitions, methodologies, results, and limitations.
-
-Rules per card:
-- front: clear question, max 20 words, no answer leakage
-- hint: subtle one-line clue, max 12 words
-- back: precise answer with paper-specific details, 1-3 sentences
-- category: Core Concepts | Architecture | Method | Results | Limitations | Vocabulary
-- difficulty: Easy | Medium | Hard
-
-Return a JSON matching the schema.`);
-  return (JSON.parse(json) as { flashcards: Array<{ front: string; back: string; category: string; difficulty: string }> }).flashcards;
 }
 
 export async function extractMetadataFromText(text: string, fallbackTitle: string): Promise<{ title: string; authors: string[]; year?: number; venue?: string }> {

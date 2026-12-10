@@ -5,7 +5,7 @@ import {
   useSpring,
   useTransform,
   type MotionValue,
-} from "motion/react";
+} from "framer-motion";
 import { cn } from "../../lib/utils";
 import { HeroImage } from "./hero-image";
 import { useReducedMotion } from "../../hooks/use-reduced-motion";
@@ -209,7 +209,7 @@ const ParallaxImage = memo(function ParallaxImage({
         loading="eager"
         decoding="async"
         className={cn(
-          "h-20 w-32 rounded-lg bg-[#faf6f3] object-contain p-1 shadow-lg ring-1 ring-black/10 sm:h-40 sm:w-56 md:h-52 md:w-80",
+          "h-20 w-32 rounded-lg bg-[var(--color-surface-solid)] object-contain p-1 shadow-lg ring-1 ring-black/10 sm:h-40 sm:w-56 md:h-52 md:w-80",
           imageClassName,
         )}
         style={{ aspectRatio }}

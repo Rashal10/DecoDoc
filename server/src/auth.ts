@@ -18,14 +18,22 @@ declare global {
 
 export const parseCookies = cookieParser();
 
-function sessionCookieOptions() {
+export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function sessionCookieOptions() {
   const isProduction = process.env.NODE_ENV === "production";
   return {
     httpOnly: true,
     secure: isProduction,
     sameSite: (isProduction ? "none" : "lax") as "none" | "lax",
+    // Persist the cookie for as long as the anonymous_sessions row lives.
+    maxAge: SESSION_MAX_AGE_MS,
+    path: "/",
   };
 }
+
+// Paths that never need an identity. Skipping them keeps health probes off the database.
+const IDENTITY_FREE_PATHS = new Set(["/", "/api/health"]);
 
 async function resolveJwtUser(req: Request): Promise<{ id: string; authProviderId: string } | null> {
   const token = req.cookies?.[AUTH_COOKIE] as string | undefined;
@@ -37,8 +45,14 @@ async function resolveJwtUser(req: Request): Promise<{ id: string; authProviderI
   return { id: user.id, authProviderId: user.authProviderId };
 }
 
-export async function attachAuthContext(req: Request, res: Response, next: NextFunction) {
+/**
+ * Reads the auth and session cookies. Never writes to the database, so bots and
+ * health monitors without cookies do not create anonymous_sessions rows.
+ */
+export async function attachAuthContext(req: Request, _res: Response, next: NextFunction) {
   try {
+    if (IDENTITY_FREE_PATHS.has(req.path)) return next();
+
     const jwtUser = await resolveJwtUser(req);
     if (jwtUser) {
       req.authUser = jwtUser;
@@ -52,12 +66,24 @@ export async function attachAuthContext(req: Request, res: Response, next: NextF
       }
     }
 
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Creates an anonymous session (row + cookie) for a visitor who has neither an
+ * account nor a live session. Mount it only on endpoints that issue or consume
+ * anonymous session state.
+ */
+export async function ensureAnonymousSession(req: Request, res: Response, next: NextFunction) {
+  try {
     if (!req.authUser && !req.anonymousSession) {
       const session = await createAnonymousSession();
       res.cookie(SESSION_COOKIE, session.id, sessionCookieOptions());
       req.anonymousSession = { id: session.id };
     }
-
     next();
   } catch (error) {
     next(error);

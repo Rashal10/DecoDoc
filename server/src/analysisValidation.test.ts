@@ -6,6 +6,8 @@ import {
   sanitizeGenealogy,
   sanitizeGroundedText,
   sanitizeStarterCode,
+  looksTruncated,
+  ungroundedNames,
   validateAnalysis
 } from "./analysisValidation";
 import { normalizeCitationGraph } from "./citations";
@@ -197,5 +199,81 @@ describe("sanitizeGenealogy", () => {
     expect(cleaned.ancestors).toHaveLength(1);
     expect(cleaned.ancestors[0]?.title).toContain("Attention");
     expect(cleaned.descendants).toHaveLength(0);
+  });
+});
+
+describe("grounding keeps standard terms", () => {
+  const mlPaper: Paper = {
+    id: "local:ml",
+    title: "A Simple Baseline",
+    authors: ["Ada"],
+    abstract: "We train a small convolutional network and report 99.1% test accuracy.",
+  };
+  const corpus = buildSourceCorpus(mlPaper);
+
+  it.each([
+    "The model is a CNN trained with SGD, like classic MNIST experiments.",
+    "Summaries like this are often scored with ROUGE.",
+    "Gene editing with CRISPR follows the same logic.",
+    "The solver treats the dynamics as a PDE.",
+    "Unlike GPT-4 or LLAMA, it is trained without RLHF.",
+    "READ NOW: the method is simple and clearly explained.",
+  ])("keeps %s", (sentence) => {
+    expect(sanitizeGroundedText(sentence, corpus)).toBe(sentence);
+  });
+
+  it("keeps grounded numbers next to standard benchmark names", () => {
+    const sentence = "It reaches 99.1% test accuracy on MNIST.";
+    expect(sanitizeGroundedText(sentence, corpus)).toBe(sentence);
+  });
+
+  it("allows names that appear in the extracted PDF text", () => {
+    const withExcerpt = buildSourceCorpus({
+      ...mlPaper,
+      abstract: `${mlPaper.abstract}\n\nPaper text excerpt:\nWe also evaluate on the WIDGETNET benchmark.`,
+    });
+    const sentence = "It was evaluated on the WIDGETNET benchmark.";
+    expect(sanitizeGroundedText(sentence, withExcerpt)).toBe(sentence);
+  });
+
+  it("still strips fabricated datasets and metrics", () => {
+    const text = "The method is simple. It outperformed all baselines on FOOBARNET. It scored 87.4% on CIFAR-10.";
+    expect(sanitizeGroundedText(text, corpus)).toBe("The method is simple.");
+  });
+
+  it("does not delete a sentence for a passing unknown acronym", () => {
+    const sentence = "The authors call the module ZORBLAX for short.";
+    expect(sanitizeGroundedText(sentence, corpus)).toBe(sentence);
+    expect(ungroundedNames(sentence, corpus)).toEqual(["ZORBLAX"]);
+  });
+});
+
+describe("starter code sanity", () => {
+  it("keeps complete code", () => {
+    const code = [
+      "import torch",
+      "",
+      "def forward(x):",
+      "    # don't forget the residual",
+      "    return torch.relu(x) + x  # (sic",
+      "",
+      "class Stub:",
+      "    ...",
+    ].join("\n");
+    expect(looksTruncated(code, "python")).toBe(false);
+    expect(sanitizeStarterCode([{ lang: "python", code, explanation: "ok" }])).toHaveLength(1);
+  });
+
+  it("keeps C-style code that ends with a block comment", () => {
+    expect(looksTruncated("int main() { return 0; }\n/* done */", "c")).toBe(false);
+  });
+
+  it.each([
+    ["unclosed call", "model = build(\n    layers=4,"],
+    ["unclosed block", "function f() {\n  return 1;"],
+    ["trailing ellipsis", "x = load()\ny = x.map(..."],
+    ["open docstring", 'def f():\n    """Explain'],
+  ])("drops %s", (_label, code) => {
+    expect(sanitizeStarterCode([{ lang: "python", code, explanation: "cut off" }])).toHaveLength(0);
   });
 });

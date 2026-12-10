@@ -1,13 +1,20 @@
-import type { Paper } from "@decodoc/shared";
+import type { ComparisonRow, Paper } from "@decodoc/shared";
 import express from "express";
 import multer from "multer";
 import { z } from "zod";
-import { embedText } from "./ai";
+import { answerPaperQuestion, comparePapers, embedText, MAX_QUESTION_CHARS } from "./ai";
 import { config } from "./config";
 import { analyzeSchema, resolveRequestedModel } from "./analyzeInput";
+import { ensureAnonymousSession, requireAuth } from "./auth";
 import { canReadPaper } from "./paperAccess";
 import {
   addBookmark,
+  deleteUserReviewCardsForPaper,
+  getUserNotes,
+  getUserReviewCards,
+  mergeUserReviewCards,
+  saveUserNote,
+  getAnalysis,
   getAnalysisJob,
   getPaper,
   getPaperEmbedding,
@@ -17,13 +24,14 @@ import {
   removeBookmark,
   searchPublicByVector,
   syncBookmarks,
+  toPublicPaper,
 } from "./db";
 import { getPool, isDatabaseReady } from "./init-db";
 import { HttpError } from "./httpError";
 import { lookupMatchesPaper } from "./paperIdentity";
-import { choosePdfText, extractPdfTextFromBytes, isPdfBuffer, MIN_PDF_TEXT_CHARS, PDF_NO_TEXT_MESSAGE } from "./pdfExtract";
+import { isPdfBuffer, MIN_PDF_TEXT_CHARS, PDF_NO_TEXT_MESSAGE, uploadText } from "./pdfExtract";
 import { getUsageStatus, checkAnalysisQuota } from "./quota";
-import { analyzeAccountLimiter, analyzeNetworkLimiter, searchLimiter } from "./rateLimit";
+import { analyzeAccountLimiter, analyzeNetworkLimiter, paperToolsLimiter, searchLimiter } from "./rateLimit";
 import { executeAnalysis, loadPaperForReader, type AnalysisAuth } from "./runAnalysis";
 import { rankPapers, toRelated, toSearchResults } from "./similarity";
 
@@ -62,7 +70,7 @@ router.get("/health", async (_req, res) => {
   }
 });
 
-router.get("/me/usage", async (req, res, next) => {
+router.get("/me/usage", ensureAnonymousSession, async (req, res, next) => {
   try {
     res.json(await getUsageStatus(req));
   } catch (error) {
@@ -90,7 +98,7 @@ router.get("/search", searchLimiter, async (req, res, next) => {
   }
 });
 
-router.post("/analyze", analyzeAccountLimiter, analyzeNetworkLimiter, checkAnalysisQuota, async (req, res, next) => {
+router.post("/analyze", ensureAnonymousSession, analyzeAccountLimiter, analyzeNetworkLimiter, checkAnalysisQuota, async (req, res, next) => {
   try {
     const body = analyzeSchema.parse(req.body);
     const outcome = await executeAnalysis({
@@ -110,23 +118,14 @@ router.post("/analyze", analyzeAccountLimiter, analyzeNetworkLimiter, checkAnaly
   }
 });
 
-router.post("/upload-pdf", analyzeAccountLimiter, analyzeNetworkLimiter, checkAnalysisQuota, upload.single("pdf"), async (req, res, next) => {
+router.post("/upload-pdf", ensureAnonymousSession, analyzeAccountLimiter, analyzeNetworkLimiter, checkAnalysisQuota, upload.single("pdf"), async (req, res, next) => {
   try {
     if (!req.file) throw new HttpError(400, "PDF_REQUIRED", "PDF file is required.");
     const bytes = new Uint8Array(req.file.buffer);
     if (!isPdfBuffer(bytes)) throw new HttpError(400, "PDF_REQUIRED", "The upload is not a PDF.");
 
-    let serverText = "";
-    try {
-      serverText = await extractPdfTextFromBytes(bytes);
-    } catch (error) {
-      console.warn("Server PDF extraction failed, using the browser text:", error);
-    }
     const clientText = typeof req.body.text === "string" ? req.body.text : "";
-    const text = choosePdfText(serverText, clientText);
-    if (serverText.trim().length < MIN_PDF_TEXT_CHARS && clientText.trim().length >= MIN_PDF_TEXT_CHARS) {
-      console.warn("Server PDF text was too short. Using the browser extraction.");
-    }
+    const text = await uploadText(bytes, clientText);
     if (text.length < MIN_PDF_TEXT_CHARS) {
       throw new HttpError(400, "PDF_TEXT_REQUIRED", PDF_NO_TEXT_MESSAGE);
     }
@@ -184,6 +183,56 @@ router.get("/paper/:id", async (req, res, next) => {
   }
 });
 
+const askSchema = z.object({
+  question: z.string().trim().min(3, "Ask a slightly longer question.").max(MAX_QUESTION_CHARS),
+});
+
+router.post("/paper/:id/ask", paperToolsLimiter, async (req, res, next) => {
+  try {
+    const { question } = askSchema.parse(req.body);
+    const paper = await readablePaper(req, String(req.params.id));
+    const analysis = await getAnalysis(paper.id);
+    const answer = await answerPaperQuestion(toPublicPaper(paper), question, analysis);
+    res.json({ answer: answer.trim() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Puts the model's rows in the order the papers were requested, with our ids and titles. Rows are
+ * matched by paper id; if the model mangled the ids, they are matched by position instead.
+ */
+export function alignComparisonRows(papers: Paper[], rows: ComparisonRow[]): ComparisonRow[] {
+  const byId = new Map(rows.map((row) => [row.paperId, row]));
+  const matched = papers.map((paper) => byId.get(paper.id));
+  const aligned = matched.every(Boolean) ? matched : papers.map((_paper, index) => rows[index]);
+  return papers.flatMap((paper, index) => {
+    const row = aligned[index];
+    return row ? [{ ...row, paperId: paper.id, title: paper.title }] : [];
+  });
+}
+
+const compareSchema = z.object({
+  paperIds: z
+    .array(z.string().trim().min(1).max(200))
+    .min(2, "Pick at least two papers to compare.")
+    .max(4, "Compare up to four papers at a time."),
+});
+
+router.post("/papers/compare", paperToolsLimiter, async (req, res, next) => {
+  try {
+    const { paperIds } = compareSchema.parse(req.body);
+    const unique = [...new Set(paperIds)];
+    if (unique.length < 2) throw new HttpError(400, "VALIDATION_ERROR", "Pick at least two different papers.");
+    const papers = await Promise.all(unique.map((id) => readablePaper(req, id)));
+    const rows = await comparePapers(papers.map(toPublicPaper));
+    res.json({ rows: alignComparisonRows(papers, rows) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/similar/:id", async (req, res, next) => {
   try {
     const paper = await readablePaper(req, String(req.params.id));
@@ -225,6 +274,90 @@ router.post("/library/bookmarks/sync", async (req, res, next) => {
     if (!req.authUser) throw new HttpError(401, "AUTH_REQUIRED", "Sign in required.");
     const { paperIds } = z.object({ paperIds: z.array(z.string().max(200)).max(200) }).parse(req.body);
     res.json({ bookmarks: await syncBookmarks(req.authUser.id, paperIds) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --- Study sync (signed-in users): spaced-repetition cards and notes ---
+
+const MAX_SYNC_CARDS = 1000;
+export const MAX_NOTE_CHARS = 20_000;
+
+const isoDate = z.string().max(40).refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date.");
+
+export const reviewCardSchema = z
+  .object({
+    id: z.string().min(1).max(400),
+    paperId: z.string().min(1).max(200),
+    paperTitle: z.string().max(500),
+    front: z.string().max(4_000),
+    back: z.string().max(8_000),
+    hint: z.string().max(2_000).optional(),
+    ease: z.number().finite().min(1).max(10),
+    interval: z.number().finite().min(0).max(36_500),
+    reps: z.number().int().min(0).max(1_000_000),
+    lapses: z.number().int().min(0).max(1_000_000),
+    due: isoDate,
+    addedAt: isoDate,
+    lastReviewedAt: isoDate.optional(),
+  })
+  .strip()
+  .refine((card) => card.id.startsWith(`${card.paperId}::`), "Card id does not belong to its paper.");
+
+router.get("/review/cards", requireAuth, async (req, res, next) => {
+  try {
+    res.json({ cards: await getUserReviewCards(req.authUser!.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/review/cards/sync", requireAuth, async (req, res, next) => {
+  try {
+    const { cards } = z.object({ cards: z.array(reviewCardSchema).max(MAX_SYNC_CARDS) }).parse(req.body);
+    res.json({ cards: await mergeUserReviewCards(req.authUser!.id, cards) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put("/review/cards/:cardId", requireAuth, async (req, res, next) => {
+  try {
+    const { card } = z.object({ card: reviewCardSchema }).parse(req.body);
+    if (card.id !== String(req.params.cardId)) {
+      throw new HttpError(400, "VALIDATION_ERROR", "Card id does not match the URL.");
+    }
+    const merged = await mergeUserReviewCards(req.authUser!.id, [card]);
+    res.json({ card: merged.find((item) => item.id === card.id) ?? card });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/review/paper/:paperId", requireAuth, async (req, res, next) => {
+  try {
+    const removed = await deleteUserReviewCardsForPaper(req.authUser!.id, String(req.params.paperId));
+    res.json({ removed });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/library/notes", requireAuth, async (req, res, next) => {
+  try {
+    res.json({ notes: await getUserNotes(req.authUser!.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put("/library/notes/:paperId", requireAuth, async (req, res, next) => {
+  try {
+    const { note } = z.object({ note: z.string().max(MAX_NOTE_CHARS) }).parse(req.body);
+    const paper = await readablePaper(req, String(req.params.paperId));
+    await saveUserNote(req.authUser!.id, paper.id, note);
+    res.json({ paperId: paper.id, note: note.trim() ? note : "" });
   } catch (error) {
     next(error);
   }

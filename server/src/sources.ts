@@ -9,6 +9,29 @@ export function extractArxivId(value: string): string | null {
   return match?.[1] ? normalizeArxivId(match[1]) : null;
 }
 
+const IDENTIFIER_SCAN_CHARS = 4_000;
+
+/**
+ * Finds the paper's own arXiv ID or DOI in the first page of an uploaded PDF (the arXiv stamp in the
+ * margin, or a "doi:"/"https://doi.org/" line under the title). Only the opening text is scanned so
+ * IDs from the reference list are not mistaken for the paper's own.
+ */
+export function detectPaperIdentifiers(text: string): { arxivId?: string; doi?: string } {
+  const head = text.slice(0, IDENTIFIER_SCAN_CHARS);
+  const found: { arxivId?: string; doi?: string } = {};
+
+  const arxiv =
+    head.match(/\barxiv\s*:\s*([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)/i)?.[1] ??
+    head.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)/i)?.[1];
+  const arxivId = arxiv ? normalizeArxivId(arxiv) : null;
+  if (arxivId) found.arxivId = arxivId;
+
+  const doi = head.match(/\b(10\.\d{4,9}\/[^\s"<>]+)/)?.[1]?.replace(/[.,;:)\]}]+$/, "");
+  if (doi) found.doi = doi.toLowerCase();
+
+  return found;
+}
+
 function xmlText(xml: string, tag: string): string {
   const match = xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
   return match?.[1]?.replace(/\s+/g, " ").trim() ?? "";

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -7,6 +8,7 @@ import { isAllowedOrigin } from "./config";
 import { attachAuthContext, parseCookies } from "./auth";
 import { authRouter } from "./auth-routes";
 import { HttpError } from "./httpError";
+import { errorFields, logEvent, withLogContext } from "./logger";
 import { requireTrustedOrigin } from "./origin";
 import { authLimiter } from "./rateLimit";
 import { router as apiRouter } from "./routes";
@@ -19,6 +21,27 @@ export function createApp() {
   if (process.env.NODE_ENV === "production") {
     app.set("trust proxy", 2);
   }
+
+  // Correlation id for every request: echoed in X-Request-Id and attached to every log line it causes.
+  app.use((req, res, next) => {
+    const requestId = randomUUID();
+    res.setHeader("X-Request-Id", requestId);
+    const started = performance.now();
+    res.on("finish", () => {
+      // req.path is router-relative by now; originalUrl still has the full path.
+      if (req.originalUrl.split("?")[0] === "/api/health") return;
+      withLogContext({ requestId }, () =>
+        logEvent("http_request", {
+          method: req.method,
+          // Route pattern, not the URL: keeps query strings and ids out of the log.
+          route: req.route?.path ? `${req.baseUrl}${req.route.path}` : req.baseUrl || req.path,
+          status: res.statusCode,
+          ms: Math.round(performance.now() - started),
+        })
+      );
+    });
+    withLogContext({ requestId }, next);
+  });
 
   app.use(helmet());
   app.use(cors({
@@ -40,7 +63,12 @@ export function createApp() {
   app.use("/api", apiRouter);
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error("Unhandled server error:", err);
+    const isClientError =
+      (err instanceof HttpError && err.status < 500) || err instanceof ZodError || err instanceof multer.MulterError;
+    if (!isClientError) {
+      logEvent("request_error", errorFields(err), "error");
+      console.error("Unhandled server error:", err);
+    }
 
     if (err instanceof HttpError) {
       return res.status(err.status).json({

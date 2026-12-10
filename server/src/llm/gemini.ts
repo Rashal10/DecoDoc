@@ -40,10 +40,20 @@ export function createGeminiProvider(): LlmProvider | null {
     },
 
     async generateText(prompt: string, preferredModel?: string): Promise<string> {
-      const modelName = preferredModel ?? config.geminiModel;
-      const model = ai.getGenerativeModel({ model: modelName });
-      const result = await model.generateContent(prompt);
-      return result.response.text();
+      // Same model fallback as generateJson, so a retired GEMINI_MODEL does not break text answers.
+      const modelsToTry = preferredModel
+        ? [preferredModel, ...generationModels().filter((m) => m !== preferredModel)]
+        : generationModels();
+      const errors: string[] = [];
+      for (const modelName of modelsToTry) {
+        try {
+          const result = await ai.getGenerativeModel({ model: modelName }).generateContent(prompt);
+          return result.response.text();
+        } catch (error: unknown) {
+          errors.push(`${modelName}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      throw new Error(errors.join("; "));
     }
   };
 }

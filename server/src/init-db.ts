@@ -35,7 +35,6 @@ export async function initDatabase(): Promise<void> {
   console.log("[DecoDoc Server] Connecting to the database");
   const db = getDb();
   await migrate(db, { migrationsFolder });
-  await getPool().query("delete from anonymous_sessions where expires_at < now()");
   databaseReady = true;
   console.log("[DecoDoc Server] Database ready");
 }

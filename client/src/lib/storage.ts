@@ -56,12 +56,46 @@ export async function loadServerBookmarks(): Promise<Paper[]> {
   return bookmarks;
 }
 
-export async function saveNote(paperId: string, note: string) {
-  const notes = (await get<Record<string, string>>(NOTES)) ?? {};
-  notes[paperId] = note;
+// Notes live in IndexedDB; while signed in they are also saved to the account.
+let notesAccountSync = false;
+export const NOTES_UPDATED_EVENT = "decodoc:notes-updated";
+
+export function setNotesAccountSync(enabled: boolean) {
+  notesAccountSync = enabled;
+}
+
+async function writeLocalNotes(notes: Record<string, string>) {
   await set(NOTES, notes);
+  window.dispatchEvent(new Event(NOTES_UPDATED_EVENT));
+}
+
+/** Saves a note locally (an empty note removes it) and, when signed in, to the account. */
+export async function saveNote(paperId: string, note: string) {
+  const notes = await getNotes();
+  if (note.trim()) notes[paperId] = note;
+  else delete notes[paperId];
+  await set(NOTES, notes);
+  if (notesAccountSync) await api.saveNote(paperId, note);
 }
 
 export async function getNotes() {
   return (await get<Record<string, string>>(NOTES)) ?? {};
+}
+
+export async function getNote(paperId: string): Promise<string> {
+  return (await getNotes())[paperId] ?? "";
+}
+
+/**
+ * On sign-in: the account's notes win for papers that have one there; notes that exist only in
+ * this browser are uploaded. Papers the account cannot open are kept locally.
+ */
+export async function mergeNotesOnLogin(): Promise<Record<string, string>> {
+  const [{ notes: remote }, local] = await Promise.all([api.notes(), getNotes()]);
+  const localOnly = Object.entries(local).filter(([paperId, note]) => note.trim() && !(paperId in remote));
+  await Promise.all(localOnly.map(([paperId, note]) => api.saveNote(paperId, note).catch(() => undefined)));
+  const merged = { ...local, ...remote };
+  await writeLocalNotes(merged);
+  notesAccountSync = true;
+  return merged;
 }

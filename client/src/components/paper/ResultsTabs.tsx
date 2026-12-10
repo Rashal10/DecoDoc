@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, ClipboardCopy, Compass, FlaskConical, GraduationCap, Lightbulb, type LucideIcon } from "lucide-react";
-import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip } from "recharts";
+import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { AnalyzeResponse, StudentMode } from "@decodoc/shared";
 import { detectDomain } from "@decodoc/shared";
 import { AnimatedTabs } from "../ui/aceternity/animated-tabs";
@@ -21,6 +21,7 @@ import {
   ResearchGapCard,
   VerdictBadge,
 } from "../analysis/AnalysisViews";
+import { AskPaperPanel } from "./AskPaperPanel";
 import { ReviewDeckCallout } from "./ReviewDeckCallout";
 import { RelatedPapers } from "./RelatedPapers";
 
@@ -55,6 +56,7 @@ export function buildTabGroups(hasStarterCode: boolean): TabGroup[] {
         { id: "summary", label: "Summary & Plan" },
         { id: "eli5", label: "Explain It" },
         { id: "hype", label: "Hype Radar" },
+        { id: "ask", label: "Ask" },
       ],
     },
     {
@@ -84,12 +86,15 @@ export function buildTabGroups(hasStarterCode: boolean): TabGroup[] {
   ];
 }
 
-function scoreDataFor(result: AnalyzeResponse) {
+/**
+ * The five 0–100 scores plotted on the Credibility Compass. Reading time is a minute count on a
+ * different scale, so it is shown in the stat cards rather than on this chart.
+ */
+export function scoreDataFor(result: AnalyzeResponse) {
   const a = result.analysis;
   return [
     { metric: "Difficulty", value: a.difficulty },
     { metric: "Hype", value: a.hypeScore },
-    { metric: "Reading Time", value: a.readingTimeMinutes },
     { metric: "Repro", value: a.reproducibilityScore },
     { metric: "Industry", value: a.industryScore },
     { metric: "Impact", value: a.impactScore },
@@ -106,6 +111,27 @@ function readingPlanFor(result: AnalyzeResponse) {
     { title: "Validate", time: `${Math.max(5, Math.round(10 + (100 - repro) * 0.2))} min`, detail: "Check datasets, baselines, code availability, and reproducibility risk." },
     { title: "Apply", time: `${Math.max(10, Math.round(15 + difficulty * 0.25))} min`, detail: "Translate the method into implementation notes or an experiment plan." },
   ];
+}
+
+function QuizCard({ question, answer }: { question: string; answer: string }) {
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <div className="surface-card p-4">
+      <p className="font-semibold text-body mb-2">{question}</p>
+      {revealed ? (
+        <p className="text-caption text-[var(--color-fossil-gray)]">{answer}</p>
+      ) : (
+        <button
+          type="button"
+          className="text-caption font-semibold text-[var(--color-signal-blue)] underline-offset-4 hover:underline"
+          onClick={() => setRevealed(true)}
+          aria-label={`Show answer: ${question}`}
+        >
+          Show answer
+        </button>
+      )}
+    </div>
+  );
 }
 
 export type ResultsTabsProps = {
@@ -125,6 +151,10 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
   const groups = useMemo(() => buildTabGroups(isCS), [isCS]);
   const activeGroup = groups.find((g) => g.tabs.some((t) => t.id === activeTab)) ?? groups[0]!;
   const scoreData = useMemo(() => scoreDataFor(result), [result]);
+  const followedBy = useMemo(
+    () => analysis.citations.nodes.filter((node) => node.type === "citation").slice(0, 5),
+    [analysis.citations.nodes]
+  );
   const readingPlan = useMemo(() => readingPlanFor(result), [result]);
 
   useEffect(() => {
@@ -226,13 +256,11 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
             </div>
             {analysis.quiz.length > 0 && (
               <div className="border-t border-[var(--color-border)] pt-6">
-                <h3 className="text-subheading font-semibold mb-4">Quick Quiz</h3>
+                <h3 className="text-subheading font-semibold mb-1">Quick Quiz</h3>
+                <p className="text-caption text-[var(--color-fossil-gray)] mb-4">Answer in your head first, then reveal.</p>
                 <div className="grid gap-4 md:grid-cols-2">
                   {analysis.quiz.map((item, idx) => (
-                    <div key={idx} className="surface-card p-4">
-                      <p className="font-semibold text-body mb-2">{item.question}</p>
-                      <p className="text-caption text-[var(--color-fossil-gray)]">{item.answer}</p>
-                    </div>
+                    <QuizCard key={`${result.paper.id}-${idx}`} question={item.question} answer={item.answer} />
                   ))}
                 </div>
               </div>
@@ -257,7 +285,7 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
         {activeTab === "genealogy" && (
           <div className="space-y-6">
             <p className="text-body text-[var(--color-fossil-gray)]">
-              Foundational papers this work builds on. For related follow-up work, use the Citation Map tab.
+              Foundational papers this work builds on. The full reference and citation graph lives in the Citation Map tab.
             </p>
             {analysis.genealogy.ancestors.length === 0 ? (
               <p className="text-body italic text-[var(--color-fossil-gray)]">No prior work identified from the abstract.</p>
@@ -266,6 +294,19 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
                 {analysis.genealogy.ancestors.map((anc, idx) => (
                   <GenealogyCard key={idx} entry={anc} variant="ancestor" />
                 ))}
+              </div>
+            )}
+            {followedBy.length > 0 && (
+              <div className="border-t border-[var(--color-border)] pt-6">
+                <h4 className="font-semibold text-body-lg text-[var(--color-pumpkin-orange)] mb-1">Followed by</h4>
+                <p className="text-caption text-[var(--color-fossil-gray)] mb-4">
+                  Papers that cite this one, from Semantic Scholar and OpenAlex citation data.
+                </p>
+                <div className="space-y-3">
+                  {followedBy.map((node) => (
+                    <CitationPaperCard key={node.id} node={node} accent="orange" />
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -288,6 +329,8 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
         )}
 
         {activeTab === "related" && <RelatedPapers paper={result.paper} />}
+
+        {activeTab === "ask" && <AskPaperPanel paper={result.paper} />}
 
         {activeTab === "gaps" && (
           <div className="space-y-8">
@@ -328,10 +371,10 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
                 References and citing works from Semantic Scholar and OpenAlex.
               </p>
             </div>
-            {!result.paper.doi && !result.paper.arxivId && (
+            {!result.paper.doi && !result.paper.arxivId && !analysis.citations.nodes.some((n) => n.type !== "current") && (
               <p className="text-caption text-[var(--color-fossil-gray)] rounded-xl border border-[var(--color-border)] bg-[var(--color-blush-paper)] px-4 py-3">
-                This paper was uploaded without a DOI or arXiv ID, so bibliographic databases cannot build a citation map.
-                Re-analyze using an arXiv ID or DOI for full citation data.
+                No arXiv ID or DOI was found on this paper's first page, so bibliographic databases could not build a
+                citation map. Re-analyze using an arXiv ID or DOI for full citation data.
               </p>
             )}
             <div>
@@ -388,7 +431,7 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
               </button>
             </div>
             <p className="text-body text-[var(--color-fossil-gray)]">{starterCode.explanation}</p>
-            <pre className="overflow-x-auto rounded-2xl border border-neutral-800 bg-neutral-900 p-5 font-mono text-xs text-slate-100">
+            <pre className="code-block overflow-x-auto rounded-2xl p-5 font-mono text-xs">
               <code>{starterCode.code}</code>
             </pre>
           </div>
@@ -411,6 +454,7 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
                     <RadarChart cx="50%" cy="50%" outerRadius="80%" data={scoreData}>
                       <PolarGrid stroke="var(--color-border-strong)" />
                       <PolarAngleAxis dataKey="metric" tick={{ fill: "var(--color-carbon-ink)", fontSize: 11, fontWeight: 600 }} />
+                      <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
                       <Radar name="Score" dataKey="value" stroke="var(--color-pumpkin-orange)" fill="var(--color-pumpkin-orange)" fillOpacity={0.25} />
                       <Tooltip />
                     </RadarChart>

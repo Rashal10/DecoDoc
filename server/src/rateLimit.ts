@@ -1,7 +1,18 @@
 import type { Request } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 
+// Counters live in process memory (express-rate-limit's default MemoryStore). That is correct for the
+// single API instance we deploy. Running several replicas would need a shared store (Postgres/Redis),
+// otherwise each replica enforces its own budget. /api/health is never behind a limiter.
+
 const HOUR_MS = 60 * 60 * 1000;
+
+const READ_ONLY_AUTH_PATHS = new Set(["/me", "/config"]);
+
+/** Session checks run on every page load; only credential-handling auth routes count toward the limit. */
+export function isReadOnlyAuthRequest(req: Pick<Request, "method" | "path">): boolean {
+  return req.method === "GET" && READ_ONLY_AUTH_PATHS.has(req.path);
+}
 
 export function analysisRateKey(req: Request): string {
   if (req.authUser?.id) return `user:${req.authUser.id}`;
@@ -14,6 +25,7 @@ export const authLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: isReadOnlyAuthRequest,
   message: { error: "RATE_LIMIT", message: "Too many auth attempts. Try again later." },
 });
 
@@ -40,4 +52,14 @@ export const analyzeNetworkLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "RATE_LIMIT", message: "Too many analyses from this network. Try again in an hour." },
+});
+
+/** Follow-up AI calls on stored papers (Ask, Compare). Separate from the analysis quota. */
+export const paperToolsLimiter = rateLimit({
+  windowMs: HOUR_MS,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => analysisRateKey(req),
+  message: { error: "RATE_LIMIT", message: "Too many questions for now. Try again in an hour." },
 });
