@@ -1,6 +1,6 @@
 import { createApp } from "./app";
 import { config, validateProductionConfig } from "./config";
-import { closeDatabase, initDatabase } from "./init-db";
+import { closeDatabase, initDatabase, isDatabaseConnectionError } from "./init-db";
 import { requeueTrackedJobs } from "./jobState";
 import { startMaintenanceLoop, stopMaintenanceLoop } from "./maintenance";
 import { startJobResumeLoop, stopJobResumeLoop } from "./runAnalysis";
@@ -34,10 +34,37 @@ async function main() {
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
 
-  await initDatabase();
+  // The API stays up while the database is unreachable: requests get a clear 503 and the
+  // connection is retried in the background, so starting Postgres later needs no restart.
+  let delayMs = 2_000;
+  while (!stopping) {
+    try {
+      await initDatabase();
+      break;
+    } catch (error) {
+      if (!isDatabaseConnectionError(error)) throw error;
+      console.warn(
+        `[DecoDoc Server] Database unreachable at ${describeDatabaseUrl(config.databaseUrl)}. ` +
+          `Retrying in ${Math.round(delayMs / 1000)}s. Run \`npm run dev\` (starts an embedded dev database) or \`docker compose up -d postgres\`.`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs).unref());
+      delayMs = Math.min(delayMs * 2, 30_000);
+    }
+  }
+  if (stopping) return;
   startMaintenanceLoop();
   startJobResumeLoop();
   console.log("[DecoDoc Server] Ready");
+}
+
+/** host:port/db only: never print credentials. */
+function describeDatabaseUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.hostname}:${parsed.port || "5432"}${parsed.pathname}`;
+  } catch {
+    return "the configured DATABASE_URL";
+  }
 }
 
 main().catch((err) => {

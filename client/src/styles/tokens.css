@@ -1,23 +1,30 @@
 @layer base {
   :root {
-    /* Brand colors */
-    --color-blush-paper: #f7f3f1;
-    --color-carbon-ink: #0a0a0a;
-    --color-bone-white: #ffffff;
-    --color-fossil-gray: #6b6f76;
-    --color-signal-blue: #2563eb;
-    --color-pumpkin-orange: #c24e00;
+    /* Brand colors: ink and parchment, oxblood accent, blueberry secondary.
+       Token names are historical: pumpkin-orange is the brand accent (oxblood),
+       signal-blue is the secondary/link colour (blueberry), blush-paper is the page. */
+    --color-blush-paper: #f5eedd;
+    --color-carbon-ink: #1c232b;
+    --color-bone-white: #fbf7ee;
+    --color-fossil-gray: #5b6470;
+    --color-signal-blue: #2e3a57;
+    --color-pumpkin-orange: #8c2f2a;
+    /* Same colours as "r, g, b" triplets, for translucent tints: rgba(var(--rgb-accent), 0.1) */
+    --rgb-accent: 140, 47, 42;
+    --rgb-link: 46, 58, 87;
+    --rgb-paper: 245, 238, 221;
 
     /* Surfaces */
-    --color-surface: rgba(255, 255, 255, 0.72);
-    --color-surface-solid: #ffffff;
+    --color-surface: rgba(251, 247, 238, 0.78);
+    --color-surface-solid: #fbf7ee;
     /* Hero spotlight glow: the paper tone in light mode, a soft light glow in dark mode. */
     --color-hero-glow: var(--color-blush-paper);
-    --color-border: rgba(10, 10, 10, 0.08);
-    --color-border-strong: rgba(10, 10, 10, 0.14);
-    --color-border-hover: rgba(10, 10, 10, 0.26);
-    --color-danger: #b91c1c;
-    --color-success: #15803d;
+    --color-border: rgba(28, 35, 43, 0.1);
+    --color-border-strong: rgba(28, 35, 43, 0.16);
+    --color-border-hover: rgba(28, 35, 43, 0.28);
+    /* Errors use a bright signal red so they never read as the oxblood brand colour. */
+    --color-danger: #d92d20;
+    --color-success: #2f6f3e;
 
     /* Typography */
     --font-copernicus: "Lora", "Playfair Display", Georgia, serif;
@@ -51,23 +58,23 @@
     --tracking-display: -0.045em;
 
     /* shadcn */
-    --background: oklch(0.98 0.005 60);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.45 0.15 45);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --muted: oklch(0.96 0.005 60);
-    --muted-foreground: oklch(0.5 0.01 260);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.92 0.005 60);
-    --input: oklch(0.92 0.005 60);
-    --ring: oklch(0.55 0.2 260);
+    --background: oklch(0.95 0.03 88);
+    --foreground: oklch(0.25 0.02 250);
+    --card: oklch(0.975 0.015 88);
+    --card-foreground: oklch(0.25 0.02 250);
+    --popover: oklch(0.975 0.015 88);
+    --popover-foreground: oklch(0.25 0.02 250);
+    --primary: oklch(0.42 0.12 28);
+    --primary-foreground: oklch(0.96 0.025 88);
+    --secondary: oklch(0.92 0.03 88);
+    --muted: oklch(0.92 0.03 88);
+    --muted-foreground: oklch(0.48 0.02 250);
+    --accent: oklch(0.92 0.03 88);
+    --accent-foreground: oklch(0.25 0.02 250);
+    --destructive: oklch(0.58 0.21 29);
+    --border: oklch(0.88 0.025 88);
+    --input: oklch(0.88 0.025 88);
+    --ring: oklch(0.35 0.06 265);
     --radius: 0.75rem;
   }
 }
@@ -75,54 +82,57 @@
 /* Dark theme. Set by public/theme-init.js and the header toggle via <html data-theme="dark">. */
 @layer base {
   :root {
-    --color-hover-surface: rgba(255, 255, 255, 0.6);
-    --color-overlay: rgba(247, 243, 241, 0.92);
-    --color-track: rgba(10, 10, 10, 0.06);
-    --color-disabled-bg: #d4d4d4;
-    --color-disabled-fg: #737373;
-    --color-skeleton: rgba(10, 10, 10, 0.06);
+    --color-hover-surface: rgba(251, 247, 238, 0.7);
+    --color-overlay: rgba(245, 238, 221, 0.92);
+    --color-track: rgba(28, 35, 43, 0.07);
+    --color-disabled-bg: #ddd4c2;
+    --color-disabled-fg: #7d7a72;
+    --color-skeleton: rgba(28, 35, 43, 0.07);
   }
 
   :root[data-theme="dark"] {
-    --color-blush-paper: #0f0e0d;
-    --color-carbon-ink: #f2eeeb;
-    --color-bone-white: #0f0e0d;
-    --color-fossil-gray: #a5a29e;
-    --color-signal-blue: #7aa2ff;
-    --color-pumpkin-orange: #e2671c;
+    --color-blush-paper: #13171c;
+    --color-carbon-ink: #f2ead8;
+    --color-bone-white: #13171c;
+    --color-fossil-gray: #a9b0b9;
+    --color-signal-blue: #9fb3cc;
+    --color-pumpkin-orange: #d9776b;
+    --rgb-accent: 217, 119, 107;
+    --rgb-link: 159, 179, 204;
+    --rgb-paper: 242, 234, 216;
 
-    --color-surface: rgba(28, 26, 24, 0.72);
-    --color-surface-solid: #1a1816;
+    --color-surface: rgba(28, 35, 43, 0.78);
+    --color-surface-solid: #1c232b;
     --color-hero-glow: var(--color-carbon-ink);
-    --color-border: rgba(255, 255, 255, 0.08);
-    --color-border-strong: rgba(255, 255, 255, 0.14);
-    --color-border-hover: rgba(255, 255, 255, 0.26);
-    --color-danger: #f87171;
-    --color-success: #4ade80;
+    --color-border: rgba(242, 234, 216, 0.08);
+    --color-border-strong: rgba(242, 234, 216, 0.14);
+    --color-border-hover: rgba(242, 234, 216, 0.26);
+    --color-danger: #ff5a6e;
+    --color-success: #7cc48f;
 
-    --color-hover-surface: rgba(255, 255, 255, 0.06);
-    --color-overlay: rgba(15, 14, 13, 0.9);
-    --color-track: rgba(255, 255, 255, 0.08);
-    --color-disabled-bg: #2a2826;
-    --color-disabled-fg: #7a7672;
-    --color-skeleton: rgba(255, 255, 255, 0.06);
+    --color-hover-surface: rgba(242, 234, 216, 0.06);
+    --color-overlay: rgba(19, 23, 28, 0.9);
+    --color-track: rgba(242, 234, 216, 0.08);
+    --color-disabled-bg: #262d36;
+    --color-disabled-fg: #7c8490;
+    --color-skeleton: rgba(242, 234, 216, 0.06);
 
-    --background: oklch(0.17 0.005 60);
-    --foreground: oklch(0.95 0.005 60);
-    --card: oklch(0.21 0.005 60);
-    --card-foreground: oklch(0.95 0.005 60);
-    --popover: oklch(0.21 0.005 60);
-    --popover-foreground: oklch(0.95 0.005 60);
-    --primary: oklch(0.65 0.17 45);
-    --primary-foreground: oklch(0.15 0 0);
-    --secondary: oklch(0.25 0.005 60);
-    --muted: oklch(0.25 0.005 60);
-    --muted-foreground: oklch(0.72 0.01 60);
-    --accent: oklch(0.25 0.005 60);
-    --accent-foreground: oklch(0.95 0.005 60);
-    --border: oklch(0.3 0.005 60);
-    --input: oklch(0.3 0.005 60);
-    --ring: oklch(0.7 0.15 260);
+    --background: oklch(0.2 0.012 250);
+    --foreground: oklch(0.94 0.025 88);
+    --card: oklch(0.25 0.015 250);
+    --card-foreground: oklch(0.94 0.025 88);
+    --popover: oklch(0.25 0.015 250);
+    --popover-foreground: oklch(0.94 0.025 88);
+    --primary: oklch(0.68 0.11 30);
+    --primary-foreground: oklch(0.2 0.012 250);
+    --secondary: oklch(0.29 0.015 250);
+    --muted: oklch(0.29 0.015 250);
+    --muted-foreground: oklch(0.75 0.015 250);
+    --accent: oklch(0.29 0.015 250);
+    --accent-foreground: oklch(0.94 0.025 88);
+    --border: oklch(0.33 0.015 250);
+    --input: oklch(0.33 0.015 250);
+    --ring: oklch(0.75 0.05 255);
 
     color-scheme: dark;
   }

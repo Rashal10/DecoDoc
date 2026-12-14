@@ -25,9 +25,9 @@ export function HeroImage({ src, className = "", style, loading, decoding }: Her
       loading={loading}
       decoding={decoding}
       onError={() => {
-        if (!failed && resolvedSrc.endsWith(".png")) {
+        if (!failed && /\.(png|webp)$/i.test(resolvedSrc)) {
           setFailed(true);
-          setResolvedSrc(resolvedSrc.replace(/\.png$/i, ".svg"));
+          setResolvedSrc(resolvedSrc.replace(/\.(png|webp)$/i, ".svg"));
         }
       }}
     />

@@ -25,4 +25,11 @@ describe("filterPapers", () => {
     expect(filterPapers(papers, { ...DEFAULT_FILTER, sort: "year-desc" }).map((p) => p.id)).toEqual(["2", "1", "3"]);
     expect(filterPapers(papers, { ...DEFAULT_FILTER, sort: "year-asc" }).map((p) => p.id)).toEqual(["1", "2", "3"]);
   });
+
+  it("filters by collection, case-insensitively, and searches tag names", () => {
+    const tags = { "1": ["Thesis", "to cite"], "3": ["thesis"] };
+    expect(filterPapers(papers, { ...DEFAULT_FILTER, tag: "thesis" }, tags).map((p) => p.id)).toEqual(["1", "3"]);
+    expect(filterPapers(papers, { ...DEFAULT_FILTER, tag: "To Cite" }, tags).map((p) => p.id)).toEqual(["1"]);
+    expect(filterPapers(papers, { ...DEFAULT_FILTER, query: "cite" }, tags).map((p) => p.id)).toEqual(["1"]);
+  });
 });

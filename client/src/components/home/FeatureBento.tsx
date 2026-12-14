@@ -7,9 +7,9 @@ import { cn } from "../../lib/utils";
 const BENTO_MEDIA = {
   deepAnalysis: "/images/bento/deep-analysis.mp4",
   deepAnalysisPoster: "/images/bento/deep-analysis-poster.jpg",
-  validityScores: "/images/bento/validity-scores.png",
-  researchContext: "/images/bento/research-context.png",
-  researchLibrary: "/images/bento/research-library.png",
+  validityScores: "/images/bento/validity-scores.webp",
+  researchContext: "/images/bento/research-context.webp",
+  researchLibrary: "/images/bento/research-library.webp",
 } as const;
 
 /** Loads and plays the clip only once it's near the viewport; shows a still frame until then. */

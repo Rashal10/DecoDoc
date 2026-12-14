@@ -6,7 +6,9 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     globals: true,
-    setupFiles: ["./src/test-setup.ts"]
+    setupFiles: ["./src/test-setup.ts"],
+    // Playwright specs run with `npm run test:e2e`, not in Vitest.
+    exclude: ["e2e/**", "node_modules/**", "dist/**"]
   },
   server: {
     port: 5173,
@@ -36,8 +38,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("pdfjs-dist")) return "pdf";
-          if (id.includes("recharts")) return "charts";
+          // pdf.js and recharts are only reached through lazy imports (PDF upload, the paper page), so
+          // Rollup splits them out by itself. Forcing them into named chunks here pulled shared helpers
+          // in with them and made every page preload both.
           if (id.includes("framer-motion") || id.includes("motion-dom") || id.includes("motion-utils")) return "motion";
           if (id.includes("react") || id.includes("react-dom")) return "react";
         }

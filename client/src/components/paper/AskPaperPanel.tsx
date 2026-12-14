@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Loader2, MessageCircleQuestion, Send } from "lucide-react";
+import { AlertCircle, Loader2, MessageCircleQuestion, Send } from "lucide-react";
 import type { Paper } from "@decodoc/shared";
 import { api } from "../../lib/api";
 import { ProseBlock } from "../analysis/AnalysisViews";
@@ -98,7 +98,8 @@ export function AskPaperPanel({ paper }: { paper: Paper }) {
           </button>
         </div>
         {error ? (
-          <p id="ask-error" role="alert" className="text-caption text-[var(--color-danger)]">
+          <p id="ask-error" role="alert" className="flex items-start gap-1.5 text-caption text-[var(--color-danger)]">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             {error}
           </p>
         ) : null}

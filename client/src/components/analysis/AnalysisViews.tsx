@@ -2,6 +2,7 @@ import type { AnalysisFlashcard, AnalysisSection, CitationNode, FutureDirection,
 import { AnimatePresence, motion } from "framer-motion";
 import { useState, type ReactNode } from "react";
 import { HypeMeter } from "../ui/hype-meter";
+import { EvidenceLink } from "../paper/SourceViewer";
 import {
   AlertTriangle,
   Beaker,
@@ -34,12 +35,15 @@ export function AnalysisSectionView({
   title,
   section,
   highlight = false,
-  accent
+  accent,
+  footer
 }: {
   title: string;
   section: AnalysisSection;
   highlight?: boolean;
   accent?: string;
+  /** Rendered under the section, e.g. links to the supporting passages in the paper. */
+  footer?: ReactNode;
 }) {
   const Icon = SECTION_ICONS[title] ?? BookOpen;
   const borderColor = highlight
@@ -73,6 +77,7 @@ export function AnalysisSectionView({
           {renderInlineText(section.detail, "detail-")}
         </p>
       )}
+      {footer}
     </div>
   );
 }
@@ -504,7 +509,11 @@ export function FlashcardDeck({ cards }: { cards: AnalysisFlashcard[] }) {
       </p>
       <div className="grid gap-4 md:grid-cols-2">
         {cards.map((card, idx) => (
-          <FlipFlashcard key={idx} card={card} index={idx} />
+          <div key={idx} className="flex min-w-0 flex-col gap-1.5">
+            <FlipFlashcard card={card} index={idx} />
+            {/* Outside the card: the card itself is a button. */}
+            <EvidenceLink quote={card.evidence} />
+          </div>
         ))}
       </div>
     </div>

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { SiteFooter } from "../components/layout/SiteFooter";
+import { ServiceStatusBanner } from "../components/layout/ServiceStatusBanner";
 import { SiteHeader } from "../components/layout/SiteHeader";
 import type { UsageStatus } from "../lib/api";
 import type { AppRoute } from "../lib/routes";
@@ -18,6 +19,7 @@ export function AppShell({ activePage, usage, children }: AppShellProps) {
       </a>
       <SiteHeader activePage={activePage} usage={usage} />
       <div id="main" className="pt-[4.25rem]">
+        <ServiceStatusBanner />
         {children}
       </div>
       <SiteFooter />

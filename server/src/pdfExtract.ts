@@ -1,3 +1,5 @@
+import { PAGE_BREAK } from "./evidence";
+
 export const MAX_PDF_PAGES = 48;
 export const MAX_PDF_TEXT_CHARS = 48_000;
 export const MIN_PDF_TEXT_CHARS = 100;
@@ -17,7 +19,8 @@ export function choosePdfText(serverText: string, clientText: string): string {
 }
 
 export function limitExtractedText(text: string, pageNote?: string): string {
-  let body = text.replace(/\s+\n/g, "\n").trim();
+  // Trailing whitespace before a newline goes; page breaks (\f) stay so pages can be told apart.
+  let body = text.replace(/[^\S\f]+\n/g, "\n").trim();
   if (pageNote) body = `${body}\n\n${pageNote}`;
   if (body.length > MAX_PDF_TEXT_CHARS) {
     return `${body.slice(0, MAX_PDF_TEXT_CHARS)}\n\n[Text truncated for analysis.]`;
@@ -39,7 +42,7 @@ export async function extractPdfTextFromBytes(data: Uint8Array): Promise<string>
     .filter(Boolean);
   const pageCount = extracted.totalPages ?? pages.length;
   const note = pageCount > MAX_PDF_PAGES ? `[First ${MAX_PDF_PAGES} of ${pageCount} pages extracted for analysis.]` : undefined;
-  return limitExtractedText(pages.join("\n\n"), note);
+  return limitExtractedText(pages.join(`\n${PAGE_BREAK}\n`), note);
 }
 
 /**

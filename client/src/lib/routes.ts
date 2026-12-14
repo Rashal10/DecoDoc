@@ -6,6 +6,7 @@ export type AppRoute =
   | { page: "search" }
   | { page: "review" }
   | { page: "paper"; paperId: string }
+  | { page: "demo"; arxivId: string }
   | { page: "not-found" };
 
 export type NavPage = "home" | "library" | "search" | "review";
@@ -17,9 +18,16 @@ export const ROUTE_PATHS: Record<NavPage, string> = {
   review: "/review",
 };
 
+/** Sample analyses bundled with the client, so visitors see a full result instantly. */
+export function demoPath(arxivId: string): string {
+  return `/demo/${encodeURIComponent(arxivId)}`;
+}
+
 export function parseAppRoute(pathname: string): AppRoute {
   const paperId = paperIdFromPath(pathname);
   if (paperId) return { page: "paper", paperId };
+  const demo = pathname.match(/^\/demo\/([0-9]{4}\.[0-9]{4,5})\/?$/);
+  if (demo?.[1]) return { page: "demo", arxivId: demo[1] };
   const clean = pathname.replace(/\/+$/, "") || "/";
   if (clean === ROUTE_PATHS.library) return { page: "library" };
   if (clean === ROUTE_PATHS.search) return { page: "search" };
@@ -30,6 +38,11 @@ export function parseAppRoute(pathname: string): AppRoute {
 
 export function navigatePage(page: NavPage) {
   navigateTo(ROUTE_PATHS[page]);
+  window.scrollTo({ top: 0 });
+}
+
+export function navigateDemo(arxivId: string) {
+  navigateTo(demoPath(arxivId));
   window.scrollTo({ top: 0 });
 }
 

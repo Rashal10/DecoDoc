@@ -1,4 +1,4 @@
-import type { AnalyzeResponse } from "@decodoc/shared";
+import type { AnalyzeResponse, EvidenceQuote, Paper } from "@decodoc/shared";
 import { sectionToMarkdown, toAnalysisExport } from "@decodoc/shared";
 import { slugify } from "./app-utils";
 
@@ -109,4 +109,113 @@ export function downloadAnalysisMarkdown(result: AnalyzeResponse, note?: string)
 
 export function downloadTextFile(content: string, filename: string, type = "text/plain") {
   downloadBlob(content, type, filename);
+}
+
+// --- Anki ---
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** One Anki field: HTML-escaped, no tabs, line breaks as <br>. */
+function ankiField(text: string): string {
+  return escapeHtml(text.replace(/\t/g, " ").trim()).replace(/\r?\n/g, "<br>");
+}
+
+function ankiTag(text: string): string {
+  return text.trim().replace(/\s+/g, "_").replace(/[^\p{L}\p{N}_:-]/gu, "");
+}
+
+function sourceLine(evidence?: EvidenceQuote): string {
+  if (!evidence) return "";
+  const where = evidence.page ? `p. ${evidence.page}` : "abstract";
+  return `<br><br><small>Source (${where}): “${ankiField(evidence.quote.replace(/\s+/g, " "))}”</small>`;
+}
+
+/**
+ * The flashcards as an Anki import file (File > Import in Anki 2.1.55+): tab-separated Basic notes
+ * with the deck, note type and tags set by the file's header lines.
+ */
+export function flashcardsToAnki(result: AnalyzeResponse): string {
+  const deck = `DecoDoc::${result.paper.title.replace(/::/g, ":").replace(/[\t\r\n]/g, " ").trim()}`;
+  const header = ["#separator:tab", "#html:true", "#notetype:Basic", `#deck:${deck}`, "#tags column:3"];
+  const rows = result.analysis.flashcards
+    .filter((card) => card.front.trim() && card.back.trim())
+    .map((card) => {
+      const front = ankiField(card.front) + (card.hint ? `<br><br><i>Hint: ${ankiField(card.hint)}</i>` : "");
+      const back = ankiField(card.back) + sourceLine(card.evidence);
+      const tags = ["DecoDoc", ankiTag(card.category), ankiTag(card.difficulty)].filter(Boolean).join(" ");
+      return `${front}\t${back}\t${tags}`;
+    });
+  return `${[...header, ...rows].join("\n")}\n`;
+}
+
+export function downloadAnkiDeck(result: AnalyzeResponse) {
+  downloadBlob(flashcardsToAnki(result), "text/plain;charset=utf-8", `${slugify(result.paper.title)}-anki.txt`);
+}
+
+// --- BibTeX ---
+
+const BIBTEX_SPECIALS: Record<string, string> = { "&": "\\&", "%": "\\%", $: "\\$", "#": "\\#", _: "\\_" };
+
+function bibValue(text: string): string {
+  return text.replace(/[{}]/g, "").replace(/[&%$#_]/g, (c) => BIBTEX_SPECIALS[c] ?? c).replace(/\s+/g, " ").trim();
+}
+
+function asciiWord(text: string): string {
+  return text.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9]/g, "");
+}
+
+/** e.g. vaswani2017attention: first author's family name, year, first real word of the title. */
+export function bibtexKey(paper: Paper): string {
+  const first = paper.authors.find((a) => a && a !== "Unknown") ?? "anon";
+  const family = asciiWord(first.includes(",") ? first.split(",")[0]! : first.trim().split(/\s+/).pop() ?? first).toLowerCase();
+  const stop = new Set(["a", "an", "the", "on", "of", "for", "in", "and", "to", "with"]);
+  const word = paper.title.split(/\s+/).map(asciiWord).find((w) => w && !stop.has(w.toLowerCase()))?.toLowerCase() ?? "paper";
+  return `${family || "anon"}${paper.year ?? ""}${word}`;
+}
+
+export function paperToBibtex(paper: Paper): string {
+  const fields: Array<[string, string | undefined]> = [
+    // Double braces keep the title's capitalization in most styles.
+    ["title", `{${bibValue(paper.title)}}`],
+    ["author", paper.authors.filter((a) => a && a !== "Unknown").map(bibValue).join(" and ") || undefined],
+    ["year", paper.year ? String(paper.year) : undefined],
+  ];
+  let type = "misc";
+  if (paper.arxivId) {
+    fields.push(["eprint", paper.arxivId], ["archivePrefix", "arXiv"]);
+  }
+  if (paper.doi) {
+    fields.push(["doi", paper.doi]);
+    if (paper.venue && paper.venue !== "Uploaded PDF") {
+      type = "article";
+      fields.push(["journal", bibValue(paper.venue)]);
+    }
+  }
+  const url = paper.url ?? (paper.arxivId ? `https://arxiv.org/abs/${paper.arxivId}` : paper.doi ? `https://doi.org/${paper.doi}` : undefined);
+  fields.push(["url", url]);
+  const body = fields
+    .filter((field): field is [string, string] => Boolean(field[1]))
+    .map(([name, value]) => `  ${name} = {${value}}`)
+    .join(",\n");
+  return `@${type}{${bibtexKey(paper)},\n${body}\n}\n`;
+}
+
+/** Several papers in one .bib file, with keys made unique (vaswani2017attention, vaswani2017attentionb). */
+export function papersToBibtex(papers: Paper[]): string {
+  const used = new Map<string, number>();
+  return papers
+    .map((paper) => {
+      const key = bibtexKey(paper);
+      const n = used.get(key) ?? 0;
+      used.set(key, n + 1);
+      const entry = paperToBibtex(paper);
+      return n === 0 ? entry : entry.replace(`{${key},`, `{${key}${String.fromCharCode(97 + n)},`);
+    })
+    .join("\n");
+}
+
+export function downloadBibtex(papers: Paper[], filename: string) {
+  downloadBlob(papersToBibtex(papers), "application/x-bibtex;charset=utf-8", filename);
 }

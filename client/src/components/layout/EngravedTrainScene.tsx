@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSmoke, SMOKE_OPACITY, train, viaduct, VB_H, VB_W, type Shape, type SmokeResult } from "./engraving";
 
 const WORD = "DecoDoc";
+const CROP_TOP = 70;
 const FONT = '700 164px "Lora", "Playfair Display", Georgia, serif';
 
 const STROKES: Record<Shape["w"], number> = { bold: 1.5, mid: 1.05, fine: 0.75, hair: 0.55 };
@@ -111,7 +112,8 @@ export function EngravedTrainScene() {
     return () => window.clearTimeout(id);
   }, [inView, smoke, revealed]);
 
-  const viewBox = compact ? "430 70 880 490" : `0 0 ${VB_W} ${VB_H}`;
+  // Both crops start at y=70: the smoke lettering tops out near y≈90, so the band above it is empty sky.
+  const viewBox = compact ? `430 ${CROP_TOP} 880 ${VB_H - CROP_TOP}` : `0 ${CROP_TOP} ${VB_W} ${VB_H - CROP_TOP}`;
 
   return (
     <div ref={ref} className={`site-footer-art${revealed ? " is-revealed" : ""}${compact ? " is-compact" : ""}`} aria-hidden>

@@ -9,7 +9,7 @@ type DecoDocLogoProps = {
   inverted?: boolean;
 };
 
-const LOGO_SRC = "/images/decodoc-logo.png";
+const LOGO_SRC = "/images/decodoc-logo.webp";
 
 export function DecoDocLogo({
   className = "",
@@ -22,7 +22,7 @@ export function DecoDocLogo({
   const iconClass = compact ? "h-8 w-8" : "h-9 w-9";
   const textColor = inverted ? "#ffffff" : "var(--color-carbon-ink)";
   const docColor = inverted
-    ? "#ffb380"
+    ? "#ecb1a5"
     : monochrome
       ? "var(--color-carbon-ink)"
       : "var(--color-pumpkin-orange)";

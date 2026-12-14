@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AnalyzeResponse } from "@decodoc/shared";
+import type { AnalysisStage, AnalyzeResponse } from "@decodoc/shared";
 import {
   api,
   ANALYSIS_CANCELLED,
@@ -16,12 +16,10 @@ import {
 import {
   extractRequestedArxivId,
   friendlyError,
-  LOADING_MESSAGES,
   waitFrame,
   type BusyStage,
   type InputMode,
 } from "../lib/app-utils";
-import { extractPdfText } from "../lib/pdf";
 import { navigatePage, navigatePaper, replacePaperPath } from "../lib/routes";
 
 function verifyAnalyzeResponse(mode: InputMode, value: string, response: AnalyzeResponse): void {
@@ -54,20 +52,12 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
   const [stage, setStage] = useState<BusyStage>("idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
-  const [msgIdx, setMsgIdx] = useState(0);
   const requestSeq = useRef(0);
   const pendingRetryRef = useRef(false);
 
   // Keep the latest callbacks without re-running effects.
   const callbacks = useRef({ onResult, onUsageChange, onLoginRequired });
   callbacks.current = { onResult, onUsageChange, onLoginRequired };
-
-  useEffect(() => {
-    if (!busy) return;
-    setMsgIdx(0);
-    const id = window.setInterval(() => setMsgIdx((i) => (i + 1) % LOADING_MESSAGES.length), 3200);
-    return () => window.clearInterval(id);
-  }, [busy]);
 
   const finish = useCallback(async (response: AnalyzeResponse) => {
     setResult(response);
@@ -82,6 +72,10 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
       setLoadingPaperId(null);
       setError("");
       const timeout = analyzeMode === "pdf" ? PDF_UPLOAD_TIMEOUT_MS : ANALYZE_TIMEOUT_MS;
+      // Server-reported progress; ignored once a newer request has started.
+      const onStage = (next: AnalysisStage) => {
+        if (seq === requestSeq.current) setStage(next);
+      };
       const signal = beginAnalysisSession(timeout);
       try {
         let response: AnalyzeResponse;
@@ -89,23 +83,25 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
           setStage("extracting");
           let text = "";
           try {
+            // pdf.js is large; it is fetched only when someone uploads a PDF.
+            const { extractPdfText } = await import("../lib/pdf");
             text = await extractPdfText(analyzePdf, signal);
           } catch (err) {
             if (signal.aborted || (err instanceof Error && err.message === ANALYSIS_CANCELLED)) throw err;
             console.warn("Browser PDF text extraction failed. The server will read the file.", err);
           }
           if (seq !== requestSeq.current) return;
-          setStage("analyzing");
-          response = await api.uploadPdf(analyzePdf, text);
+          setStage("fetching");
+          response = await api.uploadPdf(analyzePdf, text, { onStage });
         } else {
-          setStage(analyzeMode === "abstract" ? "embedding" : "fetching");
+          setStage("fetching");
           await waitFrame();
           if (seq !== requestSeq.current) return;
-          setStage("analyzing");
           response = await api.analyze(
             analyzeMode,
             analyzeValue,
-            analyzeMode === "abstract" ? analyzeTitle || undefined : undefined
+            analyzeMode === "abstract" ? analyzeTitle || undefined : undefined,
+            { onStage }
           );
         }
         if (seq !== requestSeq.current) return;
@@ -196,6 +192,20 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
     [runAnalysis, mode, value, abstractTitle, pdf]
   );
 
+  /**
+   * Analyzes from outside the home form (a sample's "Analyze it yourself", a reading-list item). The
+   * form is filled in too, so a failure shows on the home page with the input ready to retry.
+   */
+  const analyzeInput = useCallback(
+    (input: { mode: "arxiv" | "doi" | "abstract"; value: string; title?: string }) => {
+      setMode(input.mode);
+      setValue(input.value);
+      if (input.mode === "abstract") setAbstractTitle(input.title ?? "");
+      return runAnalysis(input.mode, input.value, input.title);
+    },
+    [runAnalysis]
+  );
+
   return {
     form: { mode, setMode, value, setValue, pdf, setPdf, abstractTitle, setAbstractTitle },
     busy,
@@ -203,8 +213,8 @@ export function useAnalysis({ isSignedIn, onResult, onUsageChange, onLoginRequir
     stage,
     error,
     result,
-    msgIdx,
     analyze,
+    analyzeInput,
     openPaper,
     stop,
   };

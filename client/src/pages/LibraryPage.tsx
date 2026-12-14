@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bookmark, ChevronRight, Clock, Columns3, Loader2, Search, X } from "lucide-react";
+import { AlertCircle, Bookmark, ChevronRight, Clock, Columns3, Loader2, Search, Tag, X } from "lucide-react";
 import type { AnalyzeResponse, ComparisonRow, Paper, SubjectDomain } from "@decodoc/shared";
 import { ComparePanel } from "../components/library/ComparePanel";
+import { LibraryTransfer } from "../components/library/LibraryTransfer";
+import { ReadingList } from "../components/library/ReadingList";
+import type { AnalysisRequest } from "../components/library/ReadingList";
 import { PaperCard } from "../components/library/PaperCard";
 import { api } from "../lib/api";
 import { DEFAULT_FILTER, domainsIn, filterPapers, type LibraryFilter, type LibrarySort } from "../lib/library-filter";
+import { tagVocabulary, useTags } from "../lib/tags-store";
 import { cn } from "../lib/utils";
 
 type EmptyStateProps = {
@@ -50,17 +54,24 @@ type LibraryPageProps = {
   isSignedIn: boolean;
   onOpenPaper: (paper: Paper) => void;
   onNavigateHome: () => void;
+  /** Analyzes a paper from the reading list. */
+  onAnalyze: (input: AnalysisRequest) => void;
+  /** An analysis is running, so reading-list buttons wait. */
+  busy?: boolean;
 };
 
-export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigateHome }: LibraryPageProps) {
+export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigateHome, onAnalyze, busy = false }: LibraryPageProps) {
   const [filter, setFilter] = useState<LibraryFilter>(DEFAULT_FILTER);
   const [recentLimit, setRecentLimit] = useState(RECENTS_PAGE);
+  const { tags } = useTags();
 
   const recentPapers = useMemo(() => recents.map((r) => r.paper), [recents]);
   const domains = useMemo(() => domainsIn([...saved, ...recentPapers]), [saved, recentPapers]);
-  const shownSaved = useMemo(() => filterPapers(saved, filter), [saved, filter]);
-  const shownRecents = useMemo(() => filterPapers(recentPapers, filter), [recentPapers, filter]);
-  const isFiltering = filter.query.trim() !== "" || filter.domain !== "all";
+  const collections = useMemo(() => tagVocabulary(tags), [tags]);
+  const shownSaved = useMemo(() => filterPapers(saved, filter, tags), [saved, filter, tags]);
+  const shownRecents = useMemo(() => filterPapers(recentPapers, filter, tags), [recentPapers, filter, tags]);
+  const isFiltering = filter.query.trim() !== "" || filter.domain !== "all" || filter.tag !== null;
+  const knownIds = useMemo(() => new Set([...saved, ...recentPapers].map((p) => p.id)), [saved, recentPapers]);
   const hasAnything = saved.length > 0 || recentPapers.length > 0;
 
   const [comparing, setComparing] = useState(false);
@@ -138,7 +149,10 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
           <ChevronRight className="h-3.5 w-3.5" aria-hidden />
           <span className="text-[var(--color-carbon-ink)] font-medium">Library</span>
         </nav>
-        <h1 className="text-heading font-semibold tracking-tight">Research Library</h1>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <h1 className="text-heading font-semibold tracking-tight">Research Library</h1>
+          <LibraryTransfer saved={saved} recents={recentPapers} knownIds={knownIds} />
+        </div>
         <p className="mt-2 text-body text-[var(--color-fossil-gray)] max-w-lg">
           {isSignedIn
             ? "Bookmarks sync to your account. Recently viewed papers stay in this browser."
@@ -187,6 +201,26 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
             </button>
           )}
 
+          {collections.length > 0 && (
+            <div className="library-chips" role="group" aria-label="Filter by collection">
+              <Tag className="h-3.5 w-3.5 text-[var(--color-fossil-gray)]" aria-hidden />
+              {collections.map(({ tag, count }) => {
+                const active = filter.tag?.toLowerCase() === tag.toLowerCase();
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={cn("library-chip", active && "is-active")}
+                    aria-pressed={active}
+                    onClick={() => update({ tag: active ? null : tag })}
+                  >
+                    {tag} <span className="library-chip-count">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {domains.length > 1 && (
             <div className="library-chips" role="group" aria-label="Filter by subject">
               <button
@@ -221,7 +255,8 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
               : `${selected.length} of ${MAX_COMPARE} selected`}
           </span>
           {compareError ? (
-            <span role="alert" className="text-caption text-[var(--color-danger)]">
+            <span role="alert" className="inline-flex items-center gap-1.5 text-caption text-[var(--color-danger)]">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {compareError}
             </span>
           ) : null}
@@ -257,7 +292,7 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
           ) : (
             <div className="space-y-4">
               {shownSaved.map((paper) => (
-                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} selection={selectionFor(paper)} />
+                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} selection={selectionFor(paper)} tags={tags[paper.id]} />
               ))}
             </div>
           )}
@@ -284,7 +319,7 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
           ) : (
             <div className="space-y-4">
               {shownRecents.slice(0, recentLimit).map((paper) => (
-                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} selection={selectionFor(paper)} />
+                <PaperCard key={paper.id} paper={paper} onOpen={onOpenPaper} selection={selectionFor(paper)} tags={tags[paper.id]} />
               ))}
               {shownRecents.length > recentLimit && (
                 <button
@@ -299,6 +334,8 @@ export function LibraryPage({ saved, recents, isSignedIn, onOpenPaper, onNavigat
           )}
         </section>
       </div>
+
+      <ReadingList knownIds={knownIds} busy={busy} onAnalyze={onAnalyze} />
     </div>
   );
 }

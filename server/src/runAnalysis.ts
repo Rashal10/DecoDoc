@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import type { Analysis, Paper } from "@decodoc/shared";
+import type { Analysis, AnalysisStage, Paper, PaperSource } from "@decodoc/shared";
 import { analyzePaper as generatePaperAnalysis, embedText, extractMetadataFromText } from "./ai";
 import { resolveCitationNetwork } from "./citations";
 import { citationsAreFresh } from "./citationFreshness";
@@ -18,12 +18,15 @@ import {
   releaseAnalysisUsage,
   reserveAnalysisUsage,
   saveAnalysis,
+  savePaperSource,
+  setAnalysisJobStage,
   toPublicPaper,
   touchAnalysisJob,
   upsertPaper,
   type StoredPaper,
 } from "./db";
 import { config } from "./config";
+import { cleanSourceText, groundEvidence, splitPages } from "./evidence";
 import { HttpError } from "./httpError";
 import { errorFields, logEvent, withLogContext } from "./logger";
 import { isDatabaseReady } from "./init-db";
@@ -79,20 +82,38 @@ async function resolvePaper(inputType: string, value: string, title?: string): P
   return paperFromText(value, title);
 }
 
-async function paperForModel(paper: Paper, inputType: string): Promise<Paper> {
-  if (inputType !== "arxiv" || !paper.arxivId) return paper;
+/**
+ * The paper as the model sees it, plus the same text page by page (kept so the analysis can link
+ * its claims to the passage they came from).
+ */
+async function paperForModel(paper: Paper, inputType: string): Promise<{ paper: Paper; source: PaperSource }> {
+  const abstractOnly: PaperSource = { kind: "abstract", pages: [cleanSourceText(paper.abstract)] };
+  if (inputType === "pdf") {
+    const pages = splitPages(paper.abstract);
+    return { paper, source: pages.length ? { kind: "pdf", pages } : abstractOnly };
+  }
+  if (inputType !== "arxiv" || !paper.arxivId) return { paper, source: abstractOnly };
   try {
     const excerpt = await fetchArxivPdfExcerpt(paper.arxivId);
-    if (!excerpt) return paper;
+    if (!excerpt) return { paper, source: abstractOnly };
     return {
-      ...paper,
-      abstract: `${paper.abstract}\n\nPaper text excerpt:\n${excerpt}`.slice(0, 28_000),
+      paper: {
+        ...paper,
+        abstract: `${paper.abstract}\n\nPaper text excerpt:\n${excerpt}`.slice(0, 28_000),
+      },
+      source: {
+        kind: "pdf",
+        pages: splitPages(excerpt),
+        pdfUrl: `https://arxiv.org/pdf/${encodeURIComponent(paper.arxivId)}`,
+      },
     };
   } catch (error) {
     console.warn("arXiv PDF excerpt skipped:", error);
-    return paper;
+    return { paper, source: abstractOnly };
   }
 }
+
+type StageReporter = (stage: AnalysisStage) => Promise<void>;
 
 /**
  * The paper as sent to the citation services. Uploaded PDFs have no stored arXiv ID or DOI (those
@@ -147,8 +168,9 @@ async function generateReserved(
   inputType: string,
   modelName: string | undefined,
   auth: AnalysisAuth,
-  options?: { resume?: boolean; reservedSince?: Date }
+  options?: { resume?: boolean; reservedSince?: Date; onStage?: StageReporter }
 ): Promise<Analysis> {
+  const stage = options?.onStage ?? (async () => undefined);
   let usageId: string | null = null;
   try {
     if (options?.resume && options.reservedSince) {
@@ -170,12 +192,23 @@ async function generateReserved(
       usageId = reservation.id;
     }
 
+    await stage("reading");
     const source = inputType === "pdf" ? await enrichPdf(paper) : paper;
-    const modelPaper = await paperForModel(toPublicPaper(source), inputType);
+    const { paper: modelPaper, source: paperText } = await paperForModel(toPublicPaper(source), inputType);
+    await stage("analyzing");
     let analysis = await generatePaperAnalysis(modelPaper, modelName);
     analysis = { ...analysis, paperId: source.id };
+    // Quotes the model cites are kept only if they really are in the paper.
+    await stage("grounding");
+    analysis = groundEvidence(analysis, paperText);
+    await stage("citations");
     analysis = await withCitations(source, analysis);
     assertAnalyzePairing(source, analysis);
+    await stage("saving");
+    // The source text only powers "show in context"; failing to keep it must not lose the analysis.
+    await savePaperSource(source.id, paperText).catch((error) => {
+      logEvent("paper_source_not_saved", errorFields(error), "warn");
+    });
     await saveAnalysis(analysis, { citationsFetchedAt: new Date() });
     return analysis;
   } catch (error) {
@@ -229,6 +262,10 @@ async function generateInJob(
     const analysis = await generateReserved(paper, inputType, modelName, auth, {
       resume,
       reservedSince: job?.createdAt,
+      onStage: (stage) =>
+        setAnalysisJobStage(jobId, stage).catch((error) => {
+          console.warn("Could not record analysis stage:", error);
+        }),
     });
     if (!jobResultsOpen()) {
       throw new HttpError(503, "SHUTTING_DOWN", "The server is restarting. The analysis will continue shortly.");

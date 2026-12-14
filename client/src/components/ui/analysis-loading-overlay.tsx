@@ -1,45 +1,88 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BookOpen, Brain, Sparkles, Square } from "lucide-react";
+import { BookOpen, Brain, Check, FileSearch, Link2, Loader2, Quote, Square } from "lucide-react";
 import { DecoDocLogo } from "./decodoc-logo";
 import { useReducedMotion } from "../../hooks/use-reduced-motion";
+import type { BusyStage } from "../../lib/app-utils";
 
-export type LoadingStage =
-  | "idle"
-  | "fetching"
-  | "embedding"
-  | "analyzing"
-  | "saving"
-  | "extracting";
+export type LoadingStage = BusyStage;
 
-const STAGE_STEPS = [
-  { id: "read", label: "Read", icon: BookOpen, stages: ["fetching", "extracting", "embedding"] as LoadingStage[] },
-  { id: "analyze", label: "Analyze", icon: Brain, stages: ["analyzing"] as LoadingStage[] },
-  { id: "finalize", label: "Finalize", icon: Sparkles, stages: ["saving"] as LoadingStage[] },
-];
+/** What the reader sees, mapped from the client's and the server's stages. */
+export const PROGRESS_STEPS = [
+  {
+    id: "fetch",
+    label: "Finding the paper",
+    detail: "Looking up its title, authors and abstract.",
+    icon: FileSearch,
+    stages: ["extracting", "fetching", "queued"] as LoadingStage[],
+  },
+  {
+    id: "read",
+    label: "Reading the full text",
+    detail: "Pulling the text from the PDF, page by page.",
+    icon: BookOpen,
+    stages: ["reading"] as LoadingStage[],
+  },
+  {
+    id: "analyze",
+    label: "Writing the analysis",
+    detail: "Summary, scores, flashcards and open questions. This is the longest step.",
+    icon: Brain,
+    stages: ["analyzing"] as LoadingStage[],
+  },
+  {
+    id: "ground",
+    label: "Checking quotes against the paper",
+    detail: "Every quoted passage is matched to the paper; any it can't find is dropped.",
+    icon: Quote,
+    stages: ["grounding"] as LoadingStage[],
+  },
+  {
+    id: "finish",
+    label: "Linking citations and saving",
+    detail: "Connecting related papers and saving your results.",
+    icon: Link2,
+    stages: ["citations", "saving"] as LoadingStage[],
+  },
+] as const;
 
-function stageStepIndex(stage: LoadingStage): number {
-  const idx = STAGE_STEPS.findIndex((s) => s.stages.includes(stage));
+export function progressStepIndex(stage: LoadingStage): number {
+  const idx = PROGRESS_STEPS.findIndex((s) => s.stages.includes(stage));
   return idx === -1 ? 0 : idx;
+}
+
+function useElapsedSeconds(key: number, running: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    setSeconds(0);
+    if (!running) return;
+    const started = Date.now();
+    const id = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(id);
+  }, [key, running]);
+  return seconds;
+}
+
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
 export function AnalysisLoadingOverlay({
   visible,
-  messages,
-  msgIdx,
   stage,
   onCancel,
 }: {
   visible: boolean;
-  messages: string[];
-  msgIdx: number;
   stage: LoadingStage;
   onCancel: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
-  const activeStep = stageStepIndex(stage);
-  const message = messages[msgIdx] ?? messages[0] ?? "Processing…";
+  const activeStep = progressStepIndex(stage);
+  const stepSeconds = useElapsedSeconds(activeStep, visible);
+  const totalSeconds = useElapsedSeconds(visible ? 1 : 0, visible);
+  const active = PROGRESS_STEPS[activeStep]!;
 
   useEffect(() => {
     if (!visible) return;
@@ -102,7 +145,6 @@ export function AnalysisLoadingOverlay({
           role="dialog"
           aria-modal="true"
           aria-label="Analyzing paper"
-          aria-live="polite"
         >
           <motion.div
             ref={dialogRef}
@@ -121,66 +163,35 @@ export function AnalysisLoadingOverlay({
                 </p>
               </div>
 
-              <div className="analysis-loading-quote">
-                <AnimatePresence mode="wait">
-                  <motion.p
-                    key={msgIdx}
-                    initial={reduced ? false : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={reduced ? undefined : { opacity: 0, y: -8 }}
-                    transition={{ duration: 0.35 }}
-                    className="analysis-loading-quote-text"
-                  >
-                    {message}
-                  </motion.p>
-                </AnimatePresence>
-                <div className="analysis-loading-progress" aria-hidden />
-              </div>
+              <p className="analysis-progress-current" aria-live="polite">
+                <span className="sr-only">Step {activeStep + 1} of {PROGRESS_STEPS.length}: </span>
+                {active.detail}
+              </p>
 
-              <div className="mt-8">
-                <div className="relative flex items-start justify-between">
-                  <div className="analysis-loading-step-track" aria-hidden>
-                    <div
-                      className="analysis-loading-step-fill"
-                      style={{
-                        width: `${(activeStep / Math.max(STAGE_STEPS.length - 1, 1)) * 100}%`,
-                      }}
-                    />
-                  </div>
-                  {STAGE_STEPS.map((step, i) => {
-                    const Icon = step.icon;
-                    const isActive = i === activeStep;
-                    const isDone = i < activeStep;
-                    return (
-                      <div
-                        key={step.id}
-                        className={`relative z-[1] flex w-[33%] flex-col items-center gap-2 transition-opacity duration-500 ${
-                          isActive || isDone ? "opacity-100" : "opacity-40"
-                        }`}
-                      >
-                        <div
-                          className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all duration-500 ${
-                            isActive
-                              ? "analysis-loading-step-active"
-                              : isDone
-                                ? "analysis-loading-step-done"
-                                : "analysis-loading-step-idle"
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" aria-hidden />
-                        </div>
-                        <span
-                          className={`text-nano font-bold uppercase tracking-wider ${
-                            isActive ? "text-[var(--color-pumpkin-orange)]" : "text-[var(--color-fossil-gray)]"
-                          }`}
-                        >
-                          {step.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <ol className="analysis-progress" aria-label="Analysis progress">
+                {PROGRESS_STEPS.map((step, i) => {
+                  const Icon = step.icon;
+                  const state = i < activeStep ? "done" : i === activeStep ? "active" : "todo";
+                  return (
+                    <li key={step.id} className={`analysis-progress-step is-${state}`} aria-current={state === "active" ? "step" : undefined}>
+                      <span className="analysis-progress-dot" aria-hidden>
+                        {state === "done" ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : state === "active" ? (
+                          reduced ? <Icon className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Icon className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <span className="analysis-progress-label">{step.label}</span>
+                      {state === "active" && <span className="analysis-progress-time">{formatElapsed(stepSeconds)}</span>}
+                      {state === "done" && <span className="sr-only"> (done)</span>}
+                    </li>
+                  );
+                })}
+              </ol>
+
+              <p className="analysis-progress-total">Elapsed {formatElapsed(totalSeconds)} · most papers take 30 to 90 seconds</p>
 
               <div className="mt-8 flex justify-center">
                 <button

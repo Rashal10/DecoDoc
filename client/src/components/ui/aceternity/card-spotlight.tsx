@@ -32,7 +32,7 @@ export function CardSpotlight({ children, className, radius = 350, ...props }: C
           background: useMotionTemplate`
             radial-gradient(
               ${radius}px circle at ${mouseX}px ${mouseY}px,
-              rgba(194, 78, 0, 0.08),
+              rgba(var(--rgb-accent), 0.08),
               transparent 80%
             )
           `,

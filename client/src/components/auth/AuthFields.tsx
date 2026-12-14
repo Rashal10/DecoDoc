@@ -1,5 +1,5 @@
 import { useId, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, Eye, EyeOff } from "lucide-react";
+import { AlertCircle, ArrowUp, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { passwordStrength } from "../../lib/password-strength";
 import { cn } from "../../lib/utils";
 
@@ -186,7 +186,12 @@ export function AuthDivider({ children }: { children: ReactNode }) {
 export function AuthAlert({ children, tone = "error" }: { children: ReactNode; tone?: "error" | "success" }) {
   return (
     <div role={tone === "error" ? "alert" : "status"} className={cn("auth2-alert", `auth2-alert--${tone}`)}>
-      {children}
+      {tone === "error" ? (
+        <AlertCircle className="h-4 w-4" aria-hidden />
+      ) : (
+        <CheckCircle2 className="h-4 w-4" aria-hidden />
+      )}
+      <div>{children}</div>
     </div>
   );
 }

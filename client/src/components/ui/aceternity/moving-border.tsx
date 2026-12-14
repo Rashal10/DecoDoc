@@ -19,7 +19,7 @@ export function MovingBorder({
     <div className={cn("relative inline-flex overflow-hidden rounded-xl p-[1px]", containerClassName)}>
       <div
         className={cn(
-          "absolute inset-[-1000%] animate-[spin_var(--duration)_linear_infinite] bg-[conic-gradient(from_90deg_at_50%_50%,var(--color-pumpkin-orange)_0%,rgba(194,78,0,0.15)_50%,var(--color-pumpkin-orange)_100%)]",
+          "absolute inset-[-1000%] animate-[spin_var(--duration)_linear_infinite] bg-[conic-gradient(from_90deg_at_50%_50%,var(--color-pumpkin-orange)_0%,rgba(var(--rgb-accent),0.15)_50%,var(--color-pumpkin-orange)_100%)]",
           borderClassName
         )}
         style={{ "--duration": `${duration}ms` } as React.CSSProperties}
@@ -27,7 +27,7 @@ export function MovingBorder({
       />
       <div
         className={cn(
-          "relative z-10 inline-flex items-center justify-center rounded-[11px] bg-[var(--color-pumpkin-orange)] px-8 py-4 text-body font-semibold text-white transition-shadow hover:shadow-lg",
+          "relative z-10 inline-flex items-center justify-center rounded-[11px] bg-[var(--color-pumpkin-orange)] px-8 py-4 text-body font-semibold text-[var(--color-blush-paper)] transition-shadow hover:shadow-lg",
           className
         )}
       >

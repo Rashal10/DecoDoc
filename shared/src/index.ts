@@ -68,7 +68,35 @@ export interface AnalysisFlashcard {
   hint?: string;
   category: string;
   difficulty: string;
+  /** Passage in the paper that supports the answer, when one was found. */
+  evidence?: EvidenceQuote;
 }
+
+/** Summary sections that carry supporting quotes from the paper. */
+export const EVIDENCE_SECTIONS = ["problem", "novelty", "method", "results", "limitations"] as const;
+export type EvidenceSection = (typeof EVIDENCE_SECTIONS)[number];
+
+/**
+ * A passage quoted from the paper. `quote` is the exact text as it appears in the stored source
+ * (so it can be found and highlighted); `page` is 1-based and present for PDF sources.
+ * Quotes the model wrote that could not be found in the paper are dropped, never shown.
+ */
+export interface EvidenceQuote {
+  quote: string;
+  page?: number;
+}
+
+/** The paper text the analysis was generated from, page by page. */
+export interface PaperSource {
+  kind: "pdf" | "abstract";
+  pages: string[];
+  /** Link to the original PDF when it is public (arXiv). `#page=N` opens a page in most viewers. */
+  pdfUrl?: string;
+}
+
+/** Steps of an analysis job, in order. Reported by GET /api/jobs/:id while it runs. */
+export const ANALYSIS_STAGES = ["queued", "reading", "analyzing", "grounding", "citations", "saving"] as const;
+export type AnalysisStage = (typeof ANALYSIS_STAGES)[number];
 
 export interface FutureDirection {
   title: string;
@@ -157,6 +185,8 @@ export interface Analysis {
   roadmap: RoadmapNodeSimple[];
   interviewQA: InterviewQA[];
   starterCode: StarterCodeBlock[];
+  /** Supporting quotes per summary section. Absent on analyses made before source links existed. */
+  evidence?: Partial<Record<EvidenceSection, EvidenceQuote[]>>;
 }
 
 export interface RelatedPaper {

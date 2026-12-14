@@ -8,9 +8,11 @@ export type LibraryFilter = {
   query: string;
   sort: LibrarySort;
   domain: DomainFilter;
+  /** A collection (tag) name, compared case-insensitively; null shows every paper. */
+  tag: string | null;
 };
 
-export const DEFAULT_FILTER: LibraryFilter = { query: "", sort: "recent", domain: "all" };
+export const DEFAULT_FILTER: LibraryFilter = { query: "", sort: "recent", domain: "all", tag: null };
 
 function normalize(text: string): string {
   return text
@@ -19,23 +21,34 @@ function normalize(text: string): string {
     .replace(/[̀-ͯ]/g, "");
 }
 
-function matchesQuery(paper: Paper, query: string): boolean {
+function matchesQuery(paper: Paper, query: string, tags: string[] = []): boolean {
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   if (terms.length === 0) return true;
   const haystack = normalize(
-    [paper.title, paper.authors.join(" "), paper.venue ?? "", paper.arxivId ?? "", paper.doi ?? "", String(paper.year ?? "")].join(
-      " "
-    )
+    [
+      paper.title,
+      paper.authors.join(" "),
+      paper.venue ?? "",
+      paper.arxivId ?? "",
+      paper.doi ?? "",
+      String(paper.year ?? ""),
+      ...tags,
+    ].join(" ")
   );
   return terms.every((term) => haystack.includes(term));
 }
 
-/** Filters and sorts papers. "recent" keeps the incoming order (newest first). */
-export function filterPapers(papers: Paper[], filter: LibraryFilter): Paper[] {
+/**
+ * Filters and sorts papers. "recent" keeps the incoming order (newest first). Search also matches a
+ * paper's tags, so typing "thesis" finds the papers in that collection.
+ */
+export function filterPapers(papers: Paper[], filter: LibraryFilter, tags: Record<string, string[]> = {}): Paper[] {
+  const wanted = filter.tag?.toLowerCase();
   const filtered = papers.filter(
     (paper) =>
-      matchesQuery(paper, filter.query) &&
-      (filter.domain === "all" || detectDomain(paper.title, paper.abstract ?? "") === filter.domain)
+      matchesQuery(paper, filter.query, tags[paper.id]) &&
+      (filter.domain === "all" || detectDomain(paper.title, paper.abstract ?? "") === filter.domain) &&
+      (!wanted || (tags[paper.id] ?? []).some((tag) => tag.toLowerCase() === wanted))
   );
 
   if (filter.sort === "recent") return filtered;

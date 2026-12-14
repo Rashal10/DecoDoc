@@ -94,6 +94,8 @@ export const analysisJobs = pgTable("analysis_jobs", {
     .notNull()
     .references(() => papers.id, { onDelete: "cascade" }),
   status: text("status").notNull(),
+  /** Current step while queued/running (see ANALYSIS_STAGES); null for jobs from before stages existed. */
+  stage: text("stage"),
   error: text("error"),
   ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
   ownerSessionId: uuid("owner_session_id").references(() => anonymousSessions.id, { onDelete: "set null" }),
@@ -128,6 +130,33 @@ export const userNotes = pgTable(
       .notNull()
       .references(() => papers.id, { onDelete: "cascade" }),
     note: text("note").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.paperId] })]
+);
+
+/** The text an analysis was generated from, page by page, so quotes can be shown in context. */
+export const paperSources = pgTable("paper_sources", {
+  paperId: text("paper_id")
+    .primaryKey()
+    .references(() => papers.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  pages: jsonb("pages").$type<string[]>().notNull(),
+  pdfUrl: text("pdf_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** A signed-in user's tags (collections) on papers. */
+export const userPaperTags = pgTable(
+  "user_paper_tags",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    paperId: text("paper_id")
+      .notNull()
+      .references(() => papers.id, { onDelete: "cascade" }),
+    tags: jsonb("tags").$type<string[]>().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.paperId] })]

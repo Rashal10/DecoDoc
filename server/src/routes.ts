@@ -18,6 +18,9 @@ import {
   getAnalysisJob,
   getPaper,
   getPaperEmbedding,
+  getPaperSource,
+  getUserTags,
+  saveUserTags,
   getUserBookmarks,
   isBookmarked,
   listPublicEmbeddedPapers,
@@ -168,7 +171,7 @@ router.get("/jobs/:id", async (req, res, next) => {
     if (job.status === "failed") {
       return res.json({ jobId: job.id, status: job.status, message: job.error ?? "Analysis failed." });
     }
-    res.json({ jobId: job.id, status: job.status });
+    res.json({ jobId: job.id, status: job.status, stage: job.stage ?? (job.status === "queued" ? "queued" : undefined) });
   } catch (error) {
     next(error);
   }
@@ -178,6 +181,19 @@ router.get("/paper/:id", async (req, res, next) => {
   try {
     const paper = await readablePaper(req, String(req.params.id));
     res.json(await loadPaperForReader(paper));
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** The text the analysis was generated from, so its quotes can be shown in context. */
+router.get("/paper/:id/source", async (req, res, next) => {
+  try {
+    const paper = await readablePaper(req, String(req.params.id));
+    const source = await getPaperSource(paper.id);
+    if (!source) throw new HttpError(404, "NO_SOURCE", "The source text for this paper was not kept.");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.json(source);
   } catch (error) {
     next(error);
   }
@@ -358,6 +374,50 @@ router.put("/library/notes/:paperId", requireAuth, async (req, res, next) => {
     const paper = await readablePaper(req, String(req.params.paperId));
     await saveUserNote(req.authUser!.id, paper.id, note);
     res.json({ paperId: paper.id, note: note.trim() ? note : "" });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export const MAX_TAGS_PER_PAPER = 12;
+export const MAX_TAG_CHARS = 32;
+
+/** Trimmed, de-duplicated (case-insensitive) tags in their given order. */
+export function normalizeTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const tag = raw.replace(/\s+/g, " ").trim();
+    const key = tag.toLowerCase();
+    if (!tag || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+const tagsSchema = z.object({
+  tags: z
+    .array(z.string().max(MAX_TAG_CHARS, `Tags are limited to ${MAX_TAG_CHARS} characters.`))
+    .max(MAX_TAGS_PER_PAPER * 2)
+    .transform(normalizeTags)
+    .refine((tags) => tags.length <= MAX_TAGS_PER_PAPER, `A paper can have at most ${MAX_TAGS_PER_PAPER} tags.`),
+});
+
+router.get("/library/tags", requireAuth, async (req, res, next) => {
+  try {
+    res.json({ tags: await getUserTags(req.authUser!.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put("/library/tags/:paperId", requireAuth, async (req, res, next) => {
+  try {
+    const { tags } = tagsSchema.parse(req.body);
+    const paper = await readablePaper(req, String(req.params.paperId));
+    await saveUserTags(req.authUser!.id, paper.id, tags);
+    res.json({ paperId: paper.id, tags });
   } catch (error) {
     next(error);
   }

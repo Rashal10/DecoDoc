@@ -53,3 +53,9 @@ __pycache__/
 analyze-*-output.json
 arxiv-*-raw.xml
 *.pptx
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

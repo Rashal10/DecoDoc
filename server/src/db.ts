@@ -1,5 +1,5 @@
 import { and, count, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
-import type { Analysis, Paper, ReviewProgress } from "@decodoc/shared";
+import type { Analysis, AnalysisStage, Paper, PaperSource, ReviewProgress } from "@decodoc/shared";
 import { newerReviewCard } from "@decodoc/shared";
 import { parseCachedAnalysis } from "./analysisCache";
 import { EMBEDDING_DIMENSIONS, toVectorLiteral } from "./embedding";
@@ -12,9 +12,11 @@ import {
   analysisUsage,
   anonymousSessions,
   papers,
+  paperSources,
   passwordResetTokens,
   userBookmarks,
   userNotes,
+  userPaperTags,
   userReviewCards,
   users,
 } from "./schema";
@@ -806,8 +808,22 @@ export async function markAnalysisJob(
 ) {
   await getDb()
     .update(analysisJobs)
-    .set({ status, error: error ?? null, updatedAt: new Date() })
+    .set({
+      status,
+      error: error ?? null,
+      updatedAt: new Date(),
+      // A finished job has no current step; a (re)queued one starts over.
+      ...(status === "done" || status === "failed" ? { stage: null } : status === "queued" ? { stage: "queued" } : {}),
+    })
     .where(eq(analysisJobs.id, id));
+}
+
+/** Records the step a running job is on. Also counts as a heartbeat. */
+export async function setAnalysisJobStage(id: string, stage: AnalysisStage): Promise<void> {
+  await getDb()
+    .update(analysisJobs)
+    .set({ stage, updatedAt: new Date() })
+    .where(and(eq(analysisJobs.id, id), inArray(analysisJobs.status, ["queued", "running"])));
 }
 
 export async function getAnalysisJob(id: string) {
@@ -997,5 +1013,52 @@ export async function saveUserNote(userId: string, paperId: string, note: string
     .onConflictDoUpdate({
       target: [userNotes.userId, userNotes.paperId],
       set: { note, updatedAt: new Date() },
+    });
+}
+
+// --- Paper sources (text the analysis was generated from) ---
+
+export async function savePaperSource(paperId: string, source: PaperSource): Promise<void> {
+  const values = { kind: source.kind, pages: source.pages, pdfUrl: source.pdfUrl ?? null };
+  await getDb()
+    .insert(paperSources)
+    .values({ paperId, ...values })
+    .onConflictDoUpdate({ target: paperSources.paperId, set: { ...values, createdAt: new Date() } });
+}
+
+export async function getPaperSource(paperId: string): Promise<PaperSource | null> {
+  const rows = await getDb().select().from(paperSources).where(eq(paperSources.paperId, paperId)).limit(1);
+  const row = rows[0];
+  if (!row || !Array.isArray(row.pages)) return null;
+  return {
+    kind: row.kind === "pdf" ? "pdf" : "abstract",
+    pages: row.pages,
+    ...(row.pdfUrl ? { pdfUrl: row.pdfUrl } : {}),
+  };
+}
+
+// --- Tags (collections) ---
+
+export async function getUserTags(userId: string): Promise<Record<string, string[]>> {
+  const rows = await getDb()
+    .select({ paperId: userPaperTags.paperId, tags: userPaperTags.tags })
+    .from(userPaperTags)
+    .where(eq(userPaperTags.userId, userId));
+  return Object.fromEntries(rows.filter((row) => row.tags.length).map((row) => [row.paperId, row.tags]));
+}
+
+/** Replaces a paper's tags; an empty list removes the row. */
+export async function saveUserTags(userId: string, paperId: string, tags: string[]): Promise<void> {
+  const db = getDb();
+  if (!tags.length) {
+    await db.delete(userPaperTags).where(and(eq(userPaperTags.userId, userId), eq(userPaperTags.paperId, paperId)));
+    return;
+  }
+  await db
+    .insert(userPaperTags)
+    .values({ userId, paperId, tags, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: [userPaperTags.userId, userPaperTags.paperId],
+      set: { tags, updatedAt: new Date() },
     });
 }

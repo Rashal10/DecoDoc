@@ -1,8 +1,9 @@
 import { motion } from "framer-motion";
-import { FileText, SearchCheck, Upload } from "lucide-react";
+import { AlertCircle, FileText, SearchCheck, Upload } from "lucide-react";
 import { AnimatedTabs } from "../ui/aceternity/animated-tabs";
 import { EXAMPLE_PAPERS, type InputMode } from "../../lib/app-utils";
 import { navigateTo, SIGN_IN_PATH } from "../../lib/auth-nav";
+import { navigateDemo } from "../../lib/routes";
 import { useScrollReveal } from "../../hooks/use-scroll-reveal";
 
 const INPUT_TABS: { id: InputMode; label: string }[] = [
@@ -69,7 +70,7 @@ export function AnalyzePanel({
           className="mb-6"
         />
 
-        <div className="space-y-6">
+        <div className="space-y-6" role="tabpanel" id={`panel-${mode}`} aria-labelledby={`tab-${mode}`}>
           {mode === "pdf" ? (
             <div>
               <label htmlFor="pdf-upload" className="sr-only">
@@ -190,17 +191,17 @@ export function AnalyzePanel({
 
           {mode !== "pdf" && mode !== "abstract" && (
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-caption font-medium text-[var(--color-fossil-gray)]">Try:</span>
-              <div className="flex flex-wrap gap-2">
+              <span className="text-caption font-medium text-[var(--color-fossil-gray)]" id="sample-papers-label">
+                See a sample instantly:
+              </span>
+              <div className="flex flex-wrap gap-2" role="group" aria-labelledby="sample-papers-label">
                 {EXAMPLE_PAPERS.map(([id, label]) => (
                   <button
                     key={id}
                     type="button"
                     className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-solid)] px-3 py-1.5 text-caption font-semibold transition-colors hover:border-[var(--color-signal-blue)] hover:text-[var(--color-signal-blue)]"
-                    onClick={() => {
-                      setMode("arxiv");
-                      setValue(id);
-                    }}
+                    onClick={() => navigateDemo(id)}
+                    title={`Open the saved analysis of ${label} (no account, no wait)`}
                   >
                     {label}
                   </button>
@@ -215,9 +216,10 @@ export function AnalyzePanel({
             id="analyze-error"
             role="alert"
             aria-live="polite"
-            className="mt-6 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300 px-4 py-3 text-body font-medium text-red-700"
+            className="mt-6 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300 px-4 py-3 text-body font-medium text-red-700"
           >
-            {error}
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+            <span>{error}</span>
           </div>
         )}
       </motion.div>

@@ -24,6 +24,7 @@ import {
 import { AskPaperPanel } from "./AskPaperPanel";
 import { ReviewDeckCallout } from "./ReviewDeckCallout";
 import { RelatedPapers } from "./RelatedPapers";
+import { EvidenceLinks } from "./SourceViewer";
 
 function TabEmpty({ icon: Icon, title, text }: { icon: typeof BookOpen; title: string; text: string }) {
   return (
@@ -45,8 +46,9 @@ export type TabGroup = {
   tabs: { id: ResultsTab; label: string }[];
 };
 
-export function buildTabGroups(hasStarterCode: boolean): TabGroup[] {
-  return [
+/** `sample`: a bundled demo, which the API does not know, so tabs that call it are left out. */
+export function buildTabGroups(hasStarterCode: boolean, options?: { sample?: boolean }): TabGroup[] {
+  const groups: TabGroup[] = [
     {
       id: "understand",
       label: "Understand",
@@ -84,6 +86,9 @@ export function buildTabGroups(hasStarterCode: boolean): TabGroup[] {
       ],
     },
   ];
+  if (!options?.sample) return groups;
+  const needsApi = new Set<ResultsTab>(["ask", "related"]);
+  return groups.map((group) => ({ ...group, tabs: group.tabs.filter((tab) => !needsApi.has(tab.id)) }));
 }
 
 /**
@@ -138,9 +143,10 @@ export type ResultsTabsProps = {
   result: AnalyzeResponse;
   activeTab: ResultsTab;
   onTabChange: (tab: ResultsTab) => void;
+  sample?: boolean;
 };
 
-export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps) {
+export function ResultsTabs({ result, activeTab, onTabChange, sample = false }: ResultsTabsProps) {
   const [codeCopied, setCodeCopied] = useState(false);
   const [studentMode, setStudentMode] = useState<StudentMode>("beginner");
   const [eli5Level, setEli5Level] = useState(0);
@@ -148,7 +154,7 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
   const domain = detectDomain(result.paper.title, result.paper.abstract ?? "");
   const isCS = domain === "cs" && analysis.starterCode.length > 0;
 
-  const groups = useMemo(() => buildTabGroups(isCS), [isCS]);
+  const groups = useMemo(() => buildTabGroups(isCS, { sample }), [isCS, sample]);
   const activeGroup = groups.find((g) => g.tabs.some((t) => t.id === activeTab)) ?? groups[0]!;
   const scoreData = useMemo(() => scoreDataFor(result), [result]);
   const followedBy = useMemo(
@@ -209,11 +215,11 @@ export function ResultsTabs({ result, activeTab, onTabChange }: ResultsTabsProps
         {activeTab === "summary" && (
           <div className="space-y-6">
             <div className="grid gap-5 md:grid-cols-2">
-              <AnalysisSectionView title="Problem" section={analysis.problem} />
-              <AnalysisSectionView title="Novelty" section={analysis.novelty} />
-              <AnalysisSectionView title="Method" section={analysis.method} />
-              <AnalysisSectionView title="Results" section={analysis.results} />
-              <AnalysisSectionView title="Limitations" section={analysis.limitations} />
+              <AnalysisSectionView title="Problem" section={analysis.problem} footer={<EvidenceLinks quotes={analysis.evidence?.problem} />} />
+              <AnalysisSectionView title="Novelty" section={analysis.novelty} footer={<EvidenceLinks quotes={analysis.evidence?.novelty} />} />
+              <AnalysisSectionView title="Method" section={analysis.method} footer={<EvidenceLinks quotes={analysis.evidence?.method} />} />
+              <AnalysisSectionView title="Results" section={analysis.results} footer={<EvidenceLinks quotes={analysis.evidence?.results} />} />
+              <AnalysisSectionView title="Limitations" section={analysis.limitations} footer={<EvidenceLinks quotes={analysis.evidence?.limitations} />} />
               <div className="relative">
                 <div className="absolute top-4 right-4 z-10">
                   <VerdictBadge lead={analysis.verdict.lead} />

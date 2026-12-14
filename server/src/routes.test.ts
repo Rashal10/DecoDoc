@@ -55,6 +55,9 @@ const db = vi.hoisted(() => ({
   consumePasswordResetToken: vi.fn(),
   claimAnonymousOwnership: vi.fn(),
   getUserReviewCards: vi.fn(),
+  getPaperSource: vi.fn(),
+  getUserTags: vi.fn(),
+  saveUserTags: vi.fn(),
   isUniqueViolation: () => false,
   toPublicPaper: (paper: StoredPaper) => {
     const { visibility: _v, ownerUserId: _u, ownerSessionId: _s, ...rest } = paper;
@@ -78,7 +81,16 @@ vi.mock("./db", () => db);
 vi.mock("./ai", () => ai);
 vi.mock("./mailer", () => mailer);
 vi.mock("./citations", () => ({ resolveCitationNetwork: vi.fn(async () => ({ nodes: [], edges: [] })) }));
-vi.mock("./init-db", () => ({ isDatabaseReady: () => false, getPool: vi.fn(), getDb: vi.fn() }));
+const dbState = vi.hoisted(() => ({ ready: true }));
+vi.mock("./init-db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./init-db")>();
+  return {
+    isDatabaseReady: () => dbState.ready,
+    isDatabaseConnectionError: actual.isDatabaseConnectionError,
+    getPool: () => ({ query: async () => ({ rows: [{ ok: 1 }] }) }),
+    getDb: vi.fn(),
+  };
+});
 
 const { createApp } = await import("./app");
 
@@ -101,6 +113,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  dbState.ready = true;
   db.createAnonymousSession.mockResolvedValue({ id: SESSION });
   db.getAnonymousSession.mockImplementation(async (id: string) => (id === SESSION || id === OTHER_SESSION ? { id } : null));
   db.getUserById.mockResolvedValue(null);
@@ -121,6 +134,29 @@ const json = (body: unknown, cookie?: string) => ({
   method: "POST",
   headers: { "content-type": "application/json", origin, ...(cookie ? { cookie } : {}) },
   body: JSON.stringify(body),
+});
+
+describe("database outages", () => {
+  it("answers 503 DATABASE_UNAVAILABLE while the database is not connected, and keeps health up", async () => {
+    dbState.ready = false;
+    const res = await fetch(`${base}/api/paper/${encodeURIComponent(publicPaper.id)}`);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("10");
+    expect((await res.json()).error).toBe("DATABASE_UNAVAILABLE");
+    expect(db.getPaper).not.toHaveBeenCalled();
+    expect(db.createAnonymousSession).not.toHaveBeenCalled();
+
+    const health = await fetch(`${base}/api/health`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({ ok: true, database: false });
+  });
+
+  it("maps a lost connection during a request to 503 instead of 500", async () => {
+    db.getPaper.mockRejectedValueOnce(Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5432"), { code: "ECONNREFUSED" }));
+    const res = await fetch(`${base}/api/paper/${encodeURIComponent(publicPaper.id)}`);
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toBe("DATABASE_UNAVAILABLE");
+  });
 });
 
 describe("session lifecycle over HTTP", () => {
@@ -320,5 +356,44 @@ describe("study sync auth", () => {
   it("requires an account", async () => {
     expect((await fetch(`${base}/api/review/cards`)).status).toBe(401);
     expect((await fetch(`${base}/api/library/notes`)).status).toBe(401);
+    expect((await fetch(`${base}/api/library/tags`)).status).toBe(401);
+  });
+});
+
+describe("paper source text", () => {
+  it("serves a public paper's source pages", async () => {
+    db.getPaperSource.mockResolvedValue({ kind: "pdf", pages: ["p1", "p2"], pdfUrl: "https://arxiv.org/pdf/1706.03762" });
+    const res = await fetch(`${base}/api/paper/${encodeURIComponent(publicPaper.id)}/source`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ kind: "pdf", pages: ["p1", "p2"], pdfUrl: "https://arxiv.org/pdf/1706.03762" });
+  });
+
+  it("hides a private upload's text from other sessions", async () => {
+    db.getPaperSource.mockResolvedValue({ kind: "pdf", pages: ["secret"] });
+    const path = `${base}/api/paper/${encodeURIComponent(privatePaper.id)}/source`;
+    expect((await fetch(path, { headers: { cookie: `decodoc_sid=${OTHER_SESSION}` } })).status).toBe(404);
+    expect((await fetch(path, { headers: { cookie: `decodoc_sid=${SESSION}` } })).status).toBe(200);
+  });
+
+  it("answers 404 NO_SOURCE for analyses made before sources were kept", async () => {
+    db.getPaperSource.mockResolvedValue(null);
+    const res = await fetch(`${base}/api/paper/${encodeURIComponent(publicPaper.id)}/source`);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("NO_SOURCE");
+  });
+});
+
+describe("job progress", () => {
+  it("reports the current stage of a running job", async () => {
+    db.getAnalysisJob.mockResolvedValue({ id: "job-9", paperId: publicPaper.id, status: "running", stage: "analyzing" });
+    const res = await fetch(`${base}/api/jobs/job-9`);
+    expect(await res.json()).toEqual({ jobId: "job-9", status: "running", stage: "analyzing" });
+  });
+});
+
+describe("normalizeTags", () => {
+  it("trims, collapses spaces and drops case-insensitive duplicates", async () => {
+    const { normalizeTags } = await import("./routes");
+    expect(normalizeTags(["  NLP ", "nlp", "Thesis  ch 2", "", "Transformers"])).toEqual(["NLP", "Thesis ch 2", "Transformers"]);
   });
 });

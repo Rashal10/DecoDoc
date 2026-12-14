@@ -1,7 +1,8 @@
-import type { Analysis, AnalyzeResponse, ComparisonRow, Paper, RelatedPaper, SearchResult } from "@decodoc/shared";
+import type { Analysis, AnalysisStage, AnalyzeResponse, ComparisonRow, Paper, PaperSource, RelatedPaper, SearchResult } from "@decodoc/shared";
 import { ApiError, type UsageStatus, authHeaders } from "./auth-api";
 import { apiUrl, getApiBaseUrl } from "./api-base";
 import type { ReviewCard } from "./srs";
+import { problemFromResponse, reportServiceOk, reportServiceProblem } from "./service-status";
 
 export { ApiError, getApiBaseUrl, apiUrl };
 export type { UsageStatus };
@@ -98,6 +99,7 @@ function activeSignal(): AbortSignal {
 type JobPayload = {
   jobId?: string;
   status?: string;
+  stage?: AnalysisStage;
   message?: string;
   paper?: Paper;
   analysis?: Analysis | null;
@@ -122,25 +124,45 @@ async function delay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function followAnalysis(data: AnalyzeResponse | JobPayload, timeoutMs = ANALYZE_TIMEOUT_MS): Promise<AnalyzeResponse> {
+export type StageListener = (stage: AnalysisStage) => void;
+
+async function followAnalysis(
+  data: AnalyzeResponse | JobPayload,
+  timeoutMs = ANALYZE_TIMEOUT_MS,
+  onStage?: StageListener
+): Promise<AnalyzeResponse> {
   if (isReadyAnalysis(data)) return data;
   const jobId = data.jobId;
   if (!jobId) throw new Error("The server returned an incomplete analysis.");
   const signal = activeSignal();
   const started = Date.now();
+  onStage?.("queued");
   while (Date.now() - started < timeoutMs) {
     const job = await request<JobPayload>(`/api/jobs/${encodeURIComponent(jobId)}`);
     if (job.status === "done" && job.paper && job.analysis) {
       return { paper: job.paper, analysis: job.analysis };
     }
     if (job.status === "failed") throw new Error(job.message || "Analysis failed.");
-    await delay(2000, signal);
+    if (job.stage) onStage?.(job.stage);
+    await delay(1500, signal);
   }
   throw new Error("Analysis is taking too long. Try again in a minute.");
 }
 
+export const SERVICE_UNAVAILABLE_MESSAGE =
+  "DecoDoc can't reach its database right now. Nothing you saved is lost. Try again in a minute.";
+export const API_OFFLINE_MESSAGE = "DecoDoc's server isn't responding right now. Try again in a minute.";
+
 async function parseErrorResponse(res: Response): Promise<never> {
   const data = await res.json().catch(() => ({}));
+  const problem = problemFromResponse(res.status, data);
+  if (problem) {
+    reportServiceProblem(problem);
+    throw new ApiError(problem === "database" ? SERVICE_UNAVAILABLE_MESSAGE : API_OFFLINE_MESSAGE, {
+      ...data,
+      error: problem === "database" ? "DATABASE_UNAVAILABLE" : "API_OFFLINE",
+    });
+  }
   throw new ApiError(data.message ?? data.error ?? `Request failed: ${res.status}`, data);
 }
 
@@ -157,28 +179,46 @@ async function request<T>(path: string, init?: RequestInit, options?: { useActiv
       },
     });
     if (!res.ok) await parseErrorResponse(res);
+    reportServiceOk();
     const data = await res.json().catch(() => ({}));
     return data as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    // fetch() rejects with a TypeError when the server cannot be reached at all.
+    if (error instanceof TypeError) {
+      reportServiceProblem("offline");
+      throw new ApiError(API_OFFLINE_MESSAGE, { error: "API_OFFLINE" });
+    }
     handleFetchError(error, path);
   }
 }
 
 export const api = {
+  /** Never throws: the service banner uses it to find out when the API is back. */
+  async health(): Promise<{ ok: boolean; database: boolean } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/api/health`, { credentials: "include", cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!data || typeof data.database !== "boolean") return null;
+      return { ok: Boolean(data.ok), database: data.database };
+    } catch {
+      return null;
+    }
+  },
   usage() {
     return request<UsageStatus>("/api/me/usage", { method: "GET" }, { useActiveSignal: false });
   },
-  analyze(inputType: string, value: string, title?: string, model?: string) {
+  analyze(inputType: string, value: string, title?: string, options?: { model?: string; onStage?: StageListener }) {
     return request<AnalyzeResponse | { jobId: string }>(
       "/api/analyze",
       {
         method: "POST",
-        body: JSON.stringify({ inputType, value, title, model, async: true }),
+        body: JSON.stringify({ inputType, value, title, model: options?.model, async: true }),
       }
-    ).then((data) => followAnalysis(data));
+    ).then((data) => followAnalysis(data, ANALYZE_TIMEOUT_MS, options?.onStage));
   },
-  uploadPdf(file: File, text: string, model?: string) {
+  uploadPdf(file: File, text: string, options?: { model?: string; onStage?: StageListener }) {
+    const model = options?.model;
     function extractTitleFromText(rawText: string, fallback: string): string {
       const head = rawText.slice(0, 1000).trim();
       const lines = head.split(/\n+/).map((l) => l.trim()).filter((l) => l.length > 0);
@@ -214,8 +254,17 @@ export const api = {
       })
         .then(async (res) => {
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new ApiError(data.message ?? data.error ?? "PDF upload failed", data);
-          return followAnalysis(data as AnalyzeResponse | { jobId: string }, PDF_UPLOAD_TIMEOUT_MS);
+          if (!res.ok) {
+            const problem = problemFromResponse(res.status, data);
+            if (problem) {
+              reportServiceProblem(problem);
+              throw new ApiError(problem === "database" ? SERVICE_UNAVAILABLE_MESSAGE : API_OFFLINE_MESSAGE, {
+                error: problem === "database" ? "DATABASE_UNAVAILABLE" : "API_OFFLINE",
+              });
+            }
+            throw new ApiError(data.message ?? data.error ?? "PDF upload failed", data);
+          }
+          return followAnalysis(data as AnalyzeResponse | { jobId: string }, PDF_UPLOAD_TIMEOUT_MS, options?.onStage);
         })
         .catch((error) => {
           if (error instanceof ApiError) throw error;
@@ -233,6 +282,19 @@ export const api = {
   },
   paper(id: string) {
     return request<{ paper: Paper; analysis: Analysis | null }>(`/api/paper/${encodeURIComponent(id)}`);
+  },
+  /** The text the analysis was made from; null when it was not kept (older analyses). */
+  async paperSource(id: string): Promise<PaperSource | null> {
+    try {
+      return await request<PaperSource>(
+        `/api/paper/${encodeURIComponent(id)}/source`,
+        { method: "GET" },
+        { useActiveSignal: false }
+      );
+    } catch (error) {
+      if (error instanceof ApiError && (error.code === "NO_SOURCE" || error.code === "NOT_FOUND")) return null;
+      throw error;
+    }
   },
   similar(id: string, signal?: AbortSignal) {
     return request<{ related: RelatedPaper[] }>(
@@ -289,6 +351,16 @@ export const api = {
     return request<{ removed: number }>(
       `/api/review/paper/${encodeURIComponent(paperId)}`,
       { method: "DELETE" },
+      { useActiveSignal: false }
+    );
+  },
+  getTags() {
+    return request<{ tags: Record<string, string[]> }>("/api/library/tags", { method: "GET" }, { useActiveSignal: false });
+  },
+  putTags(paperId: string, tags: string[]) {
+    return request<{ paperId: string; tags: string[] }>(
+      `/api/library/tags/${encodeURIComponent(paperId)}`,
+      { method: "PUT", body: JSON.stringify({ tags }) },
       { useActiveSignal: false }
     );
   },

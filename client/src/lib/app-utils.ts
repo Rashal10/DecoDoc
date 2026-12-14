@@ -1,26 +1,24 @@
-import type { Paper } from "@decodoc/shared";
+import type { AnalysisStage, Paper } from "@decodoc/shared";
 import { EXAMPLE_ARXIV_PAPERS } from "@decodoc/shared";
 
 export const HERO_IMAGES = [
-  "/images/screenshot-235651.png",
-  "/images/screenshot-011613.png",
-  "/images/screenshot-010954.png",
-  "/images/screenshot-011015.png",
-  "/images/screenshot-011206.png",
-  "/images/screenshot-011348.png",
+  "/images/screenshot-235651.webp",
+  "/images/screenshot-011613.webp",
+  "/images/screenshot-010954.webp",
+  "/images/screenshot-011015.webp",
+  "/images/screenshot-011206.webp",
+  "/images/screenshot-011348.webp",
 ];
 
-export const LOADING_MESSAGES = [
-  "Reading the paper structure…",
-  "Extracting methods and claims…",
-  "Cross-referencing citations…",
-  "Building your research brief…",
-];
 
 export const EXAMPLE_PAPERS = EXAMPLE_ARXIV_PAPERS.map((paper) => [paper.arxivId, paper.label] as const);
 
 export type InputMode = "arxiv" | "doi" | "abstract" | "pdf";
-export type BusyStage = "idle" | "fetching" | "embedding" | "analyzing" | "saving" | "extracting";
+/**
+ * Where a new analysis is. "extracting" and "fetching" happen before the server creates a job;
+ * the rest are the server's own stages, read from GET /api/jobs/:id while it runs.
+ */
+export type BusyStage = "idle" | "extracting" | "fetching" | AnalysisStage;
 export type ResultsTab =
   | "summary"
   | "genealogy"

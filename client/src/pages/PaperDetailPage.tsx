@@ -1,13 +1,15 @@
-import { useState } from "react";
-import { ArrowLeft, Bookmark, Check, ClipboardCopy, Download, Sparkles } from "lucide-react";
-import type { AnalyzeResponse } from "@decodoc/shared";
+import { useState, type ReactNode } from "react";
+import { ArrowLeft, Bookmark, Check, ClipboardCopy, Sparkles } from "lucide-react";
+import type { AnalyzeResponse, PaperSource } from "@decodoc/shared";
 import { HeadlineBanner } from "../components/analysis/AnalysisViews";
 import { DomainBadge } from "../components/paper/DomainBadge";
 import { ResultsTabs } from "../components/paper/ResultsTabs";
+import { SourceViewerProvider } from "../components/paper/SourceViewer";
 import { StudyNotes } from "../components/paper/StudyNotes";
 import type { ResultsTab } from "../lib/app-utils";
-import { downloadAnalysisJson, downloadAnalysisMarkdown } from "../lib/export";
-import { getNote } from "../lib/storage";
+import { api } from "../lib/api";
+import { ExportMenu } from "../components/paper/ExportMenu";
+import { PaperTags } from "../components/paper/PaperTags";
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -24,9 +26,23 @@ export type PaperDetailPageProps = {
   isSignedIn: boolean;
   onBack: () => void;
   onToggleBookmark: () => void;
+  /** Where the paper text behind the quotes comes from. Defaults to the API. */
+  loadSource?: () => Promise<PaperSource | null>;
+  /** A bundled sample: no saving, notes or API-backed tabs, and a banner above the paper. */
+  sampleBanner?: ReactNode;
 };
 
-export function PaperDetailPage({ result, isBookmarked, isSignedIn, onBack, onToggleBookmark }: PaperDetailPageProps) {
+export function PaperDetailPage(props: PaperDetailPageProps) {
+  const { result, loadSource } = props;
+  return (
+    <SourceViewerProvider title={result.paper.title} loadSource={loadSource ?? (() => api.paperSource(result.paper.id))}>
+      <PaperDetail {...props} />
+    </SourceViewerProvider>
+  );
+}
+
+function PaperDetail({ result, isBookmarked, isSignedIn, onBack, onToggleBookmark, sampleBanner }: PaperDetailPageProps) {
+  const sample = Boolean(sampleBanner);
   const [activeTab, setActiveTab] = useState<ResultsTab>("summary");
   const [copied, setCopied] = useState(false);
 
@@ -52,29 +68,8 @@ export function PaperDetailPage({ result, isBookmarked, isSignedIn, onBack, onTo
             {copied ? <Check className="h-4 w-4" aria-hidden /> : <ClipboardCopy className="h-4 w-4" aria-hidden />}
             <span>{copied ? "Copied" : "Copy"}</span>
           </button>
-          <button
-            type="button"
-            className="paper-toolbar-btn"
-            onClick={() => downloadAnalysisJson(result)}
-            aria-label="Export JSON"
-          >
-            <Download className="h-4 w-4" aria-hidden />
-            <span>JSON</span>
-          </button>
-          <button
-            type="button"
-            className="paper-toolbar-btn"
-            onClick={() =>
-              void getNote(result.paper.id)
-                .catch(() => "")
-                .then((note) => downloadAnalysisMarkdown(result, note))
-            }
-            aria-label="Export Markdown"
-          >
-            <Download className="h-4 w-4" aria-hidden />
-            <span>Markdown</span>
-          </button>
-          <button
+          <ExportMenu result={result} />
+          {!sample && <button
             type="button"
             className={`paper-toolbar-btn ${isBookmarked ? "is-active" : ""}`}
             onClick={onToggleBookmark}
@@ -83,9 +78,11 @@ export function PaperDetailPage({ result, isBookmarked, isSignedIn, onBack, onTo
           >
             <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} aria-hidden />
             <span>{isBookmarked ? "Saved" : "Save"}</span>
-          </button>
+          </button>}
         </div>
       </div>
+
+      {sampleBanner}
 
       <div className="surface-panel p-6 md:p-8">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
@@ -108,6 +105,7 @@ export function PaperDetailPage({ result, isBookmarked, isSignedIn, onBack, onTo
         <p className="mt-3 text-caption text-[var(--color-fossil-gray)]">
           Difficulty, hype, impact, and reproducibility are model estimates from the paper text.
         </p>
+        {!sample && <PaperTags paperId={result.paper.id} />}
       </div>
 
       <HeadlineBanner headline={result.analysis.headline} />
@@ -122,9 +120,9 @@ export function PaperDetailPage({ result, isBookmarked, isSignedIn, onBack, onTo
         </div>
       </div>
 
-      <ResultsTabs result={result} activeTab={activeTab} onTabChange={setActiveTab} />
+      <ResultsTabs result={result} activeTab={activeTab} onTabChange={setActiveTab} sample={sample} />
 
-      <StudyNotes paperId={result.paper.id} isSignedIn={isSignedIn} />
+      {!sample && <StudyNotes paperId={result.paper.id} isSignedIn={isSignedIn} />}
     </div>
   );
 }

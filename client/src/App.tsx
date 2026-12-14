@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { AnalyzeResponse } from "@decodoc/shared";
 import { api, type UsageStatus } from "./lib/api";
 import { useAuth } from "./lib/auth-context";
 import { usePathname } from "./lib/auth-nav";
-import { LOADING_MESSAGES } from "./lib/app-utils";
 import { navigatePage, navigatePaper, parseAppRoute } from "./lib/routes";
 import { useAnalysis } from "./hooks/use-analysis";
 import { useLibrary } from "./hooks/use-library";
@@ -13,7 +12,15 @@ import { AnalysisLoadingOverlay } from "./components/ui/analysis-loading-overlay
 import { AppShell } from "./layouts/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
-import { PaperDetailPage } from "./pages/PaperDetailPage";
+// The paper view carries the chart library; load it with the first paper, not with the home page.
+const DemoPage = lazy(() =>
+  import("./pages/DemoPage").then((m) => ({ default: m.DemoPage })),
+);
+const PaperDetailPage = lazy(() =>
+  import("./pages/PaperDetailPage").then((m) => ({
+    default: m.PaperDetailPage,
+  })),
+);
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PaperDetailSkeleton } from "./pages/PaperDetailSkeleton";
 import { ReviewPage } from "./pages/ReviewPage";
@@ -44,7 +51,7 @@ export function App() {
     async (response: AnalyzeResponse) => {
       await rememberRecent(response);
     },
-    [rememberRecent]
+    [rememberRecent],
   );
 
   const analysis = useAnalysis({
@@ -62,11 +69,22 @@ export function App() {
   // navigates to its own paper when it finishes, so nothing is fetched while one is in flight.
   useEffect(() => {
     if (!routePaperId || busy) return;
-    if (loadedPaperId === routePaperId || loadingPaperId === routePaperId) return;
+    if (loadedPaperId === routePaperId || loadingPaperId === routePaperId)
+      return;
     void openPaper(routePaperId);
   }, [routePaperId, busy, loadedPaperId, loadingPaperId, openPaper]);
 
-  const activeResult = result && routePaperId === result.paper.id ? result : null;
+  const activeResult =
+    result && routePaperId === result.paper.id ? result : null;
+
+  // Analyses started outside the home form run from the home page, where a failure is shown next to
+  // the filled-in input; success opens the paper as usual.
+  const analyzeFromElsewhere = (
+    input: Parameters<typeof analysis.analyzeInput>[0],
+  ) => {
+    navigatePage("home");
+    void analysis.analyzeInput(input);
+  };
 
   return (
     <div className="relative min-h-screen bg-[var(--color-blush-paper)] font-sans text-[var(--color-carbon-ink)]">
@@ -89,6 +107,8 @@ export function App() {
             isSignedIn={isSignedIn}
             onOpenPaper={(paper) => navigatePaper(paper.id)}
             onNavigateHome={() => navigatePage("home")}
+            onAnalyze={analyzeFromElsewhere}
+            busy={busy}
           />
         )}
 
@@ -96,28 +116,50 @@ export function App() {
 
         {route.page === "review" && <ReviewPage />}
 
-        {route.page === "not-found" && <NotFoundPage onNavigateHome={() => navigatePage("home")} />}
+        {route.page === "demo" && (
+          <Suspense fallback={<PaperDetailSkeleton />}>
+            <DemoPage
+              arxivId={route.arxivId}
+              isSignedIn={isSignedIn}
+              onAnalyze={(arxivId) =>
+                analyzeFromElsewhere({ mode: "arxiv", value: arxivId })
+              }
+              onNavigateHome={() => navigatePage("home")}
+            />
+          </Suspense>
+        )}
+
+        {route.page === "not-found" && (
+          <NotFoundPage onNavigateHome={() => navigatePage("home")} />
+        )}
 
         {route.page === "paper" && !activeResult && <PaperDetailSkeleton />}
 
         {route.page === "paper" && activeResult && (
-          <PaperDetailPage
-            key={activeResult.paper.id}
-            result={activeResult}
-            isBookmarked={library.saved.some((p) => p.id === activeResult.paper.id)}
-            isSignedIn={isSignedIn}
-            onToggleBookmark={() => void library.toggleBookmark(activeResult.paper)}
-            onBack={() => navigatePage("library")}
-          />
+          <Suspense fallback={<PaperDetailSkeleton />}>
+            <PaperDetailPage
+              key={activeResult.paper.id}
+              result={activeResult}
+              isBookmarked={library.saved.some(
+                (p) => p.id === activeResult.paper.id,
+              )}
+              isSignedIn={isSignedIn}
+              onToggleBookmark={() =>
+                void library.toggleBookmark(activeResult.paper)
+              }
+              onBack={() => navigatePage("library")}
+            />
+          </Suspense>
         )}
       </AppShell>
 
-      <LoginRequiredModal open={loginModalOpen} onClose={() => setLoginModalOpen(false)} />
+      <LoginRequiredModal
+        open={loginModalOpen}
+        onClose={() => setLoginModalOpen(false)}
+      />
 
       <AnalysisLoadingOverlay
         visible={busy}
-        messages={LOADING_MESSAGES}
-        msgIdx={analysis.msgIdx}
         stage={analysis.stage}
         onCancel={analysis.stop}
       />

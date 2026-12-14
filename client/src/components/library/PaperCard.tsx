@@ -8,9 +8,11 @@ type PaperCardProps = {
   onOpen: (paper: Paper) => void;
   /** When set, the card toggles selection (compare mode) instead of opening the paper. */
   selection?: { selected: boolean; disabled: boolean; onToggle: (paper: Paper) => void };
+  /** The paper's collections, shown under the title. */
+  tags?: string[];
 };
 
-export function PaperCard({ paper, onOpen, selection }: PaperCardProps) {
+export function PaperCard({ paper, onOpen, selection, tags }: PaperCardProps) {
   const domain = detectDomain(paper.title, paper.abstract);
   const activate = () => {
     if (!selection) return onOpen(paper);
@@ -39,6 +41,16 @@ export function PaperCard({ paper, onOpen, selection }: PaperCardProps) {
       <p className="text-caption text-[var(--color-fossil-gray)] mb-3 line-clamp-2">
         {paper.authors.join(", ")}
       </p>
+      {tags && tags.length > 0 && (
+        <p className="paper-card-tags">
+          <span className="sr-only">Collections: </span>
+          {tags.map((tag) => (
+            <span key={tag} className="paper-card-tag">
+              {tag}
+            </span>
+          ))}
+        </p>
+      )}
       <div className="flex items-center justify-between text-nano text-[var(--color-fossil-gray)]">
         <span className="badge text-[10px] py-0.5 px-2 uppercase tracking-wider">{domain}</span>
         <span>{paper.year ?? paper.venue ?? ""}</span>

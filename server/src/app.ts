@@ -7,11 +7,17 @@ import { ZodError } from "zod";
 import { isAllowedOrigin } from "./config";
 import { attachAuthContext, parseCookies } from "./auth";
 import { authRouter } from "./auth-routes";
+import { isDatabaseConnectionError, isDatabaseReady } from "./init-db";
 import { HttpError } from "./httpError";
 import { errorFields, logEvent, withLogContext } from "./logger";
 import { requireTrustedOrigin } from "./origin";
 import { authLimiter } from "./rateLimit";
 import { router as apiRouter } from "./routes";
+
+export const DATABASE_UNAVAILABLE = {
+  error: "DATABASE_UNAVAILABLE",
+  message: "DecoDoc can't reach its database right now. Nothing you saved is lost. Try again in a minute.",
+} as const;
 
 export function createApp() {
   const app = express();
@@ -50,6 +56,12 @@ export function createApp() {
     },
     credentials: true,
   }));
+  // Before anything touches the database (sessions, auth): a clear 503 instead of a crash or a 500.
+  app.use("/api", (req, res, next) => {
+    if (req.path === "/health" || isDatabaseReady()) return next();
+    res.setHeader("Retry-After", "10");
+    res.status(503).json(DATABASE_UNAVAILABLE);
+  });
   app.use(express.json({ limit: "2mb" }));
   app.use(parseCookies);
   app.use(attachAuthContext);
@@ -63,6 +75,12 @@ export function createApp() {
   app.use("/api", apiRouter);
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (isDatabaseConnectionError(err)) {
+      logEvent("database_unavailable", errorFields(err), "error");
+      res.setHeader("Retry-After", "10");
+      return res.status(503).json(DATABASE_UNAVAILABLE);
+    }
+
     const isClientError =
       (err instanceof HttpError && err.status < 500) || err instanceof ZodError || err instanceof multer.MulterError;
     if (!isClientError) {

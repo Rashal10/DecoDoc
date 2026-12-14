@@ -15,6 +15,7 @@ import {
   ANALYSIS_SCHEMA_VERSION,
   clampScore,
   detectDomain,
+  EVIDENCE_SECTIONS,
   estimatePaperReadingMinutes
 } from "@decodoc/shared";
 import { requireGeminiKey } from "./config";
@@ -46,7 +47,8 @@ const sectionSchema: Schema = {
   properties: {
     lead: { type: SchemaType.STRING },
     bullets: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
-    detail: { type: SchemaType.STRING }
+    detail: { type: SchemaType.STRING },
+    quotes: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }
   },
   required: ["lead", "bullets"]
 };
@@ -109,7 +111,8 @@ const analysisSchema: Schema = {
           back: { type: SchemaType.STRING },
           hint: { type: SchemaType.STRING },
           category: { type: SchemaType.STRING },
-          difficulty: { type: SchemaType.STRING }
+          difficulty: { type: SchemaType.STRING },
+          quote: { type: SchemaType.STRING }
         },
         required: ["front", "back", "hint", "category", "difficulty"]
       }
@@ -350,6 +353,7 @@ FIELD RULES
   - lead: 1-2 crisp sentences
   - bullets: 3-5 specific points (max 25 words each). Start bullets with strong verbs or nouns.
   - detail: optional 1-2 sentence deeper insight (omit if redundant)
+  - quotes (REQUIRED for problem, novelty, method, results, limitations): 1-2 SHORT VERBATIM QUOTES (8-30 words each) copied character for character from the PAPER text above that support the section. Copy an exact sentence or sentence fragment; never paraphrase, fix typos, or join sentences. Prefer the paper body over the abstract. Use [] only if nothing in the text supports it. Quotes not found in the paper are deleted.
 - verdict.lead MUST start with exactly one of: "READ NOW:", "SKIM:", or "SKIP:" followed by the reason.
 - difficulty, hypeScore, impactScore, industryScore, reproducibilityScore: integers 0-100.
 - student.beginner/intermediate/research: tailored explanations (2-4 sentences each).
@@ -365,6 +369,7 @@ FIELD RULES
   - back: precise answer with specific names, numbers, or metrics from the paper (1-3 sentences).
   - category: one of "Core Concepts", "Architecture", "Method", "Results", "Limitations", "Vocabulary".
   - difficulty: Easy, Medium, or Hard.
+  - quote: one SHORT VERBATIM QUOTE (8-30 words) copied exactly from the PAPER text that supports the answer, or "" if none does.
   - Cover all major sections; no duplicate topics; mix difficulties (roughly 4 Easy, 6 Medium, 4 Hard).
 - gaps.gaps: 4-5 research gaps. Each gap MUST include:
   - title: short, specific name (max 6 words)
@@ -380,6 +385,19 @@ FIELD RULES
 - hypeClaims: 3-5 paper-specific claims. hypeLevel: HIGH, MODERATE, or LOW. realityCheck must cite evidence from the abstract.
 - roadmap: 6-8 prerequisite learning nodes ordered from foundational to advanced.
 - interviewQA: 6 expert interview questions. Questions should be challenging and paper-specific. Answers: 3-5 substantive sentences each with evidence from the paper.${csNote}`;
+}
+
+/** Quotes from each section's `quotes` (or a top-level `evidence` object, which some models return). */
+function rawEvidence(raw: Record<string, any>): Analysis["evidence"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: NonNullable<Analysis["evidence"]> = {};
+  for (const section of EVIDENCE_SECTIONS) {
+    const items = raw[section]?.quotes ?? raw.evidence?.[section];
+    if (!Array.isArray(items)) continue;
+    const quotes = items.filter((q): q is string => typeof q === "string" && q.trim().length > 0).map((quote) => ({ quote }));
+    if (quotes.length) out[section] = quotes;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export async function embedText(text: string): Promise<number[]> {
@@ -430,7 +448,9 @@ export async function analyzePaper(paper: Paper, modelName?: string): Promise<An
       back: c.back ?? "",
       hint: c.hint,
       category: c.category ?? "Core Concepts",
-      difficulty: c.difficulty ?? "Medium"
+      difficulty: c.difficulty ?? "Medium",
+      // Unverified until groundEvidence() finds it in the paper; dropped there if it is not.
+      ...(typeof c.quote === "string" && c.quote.trim() ? { evidence: { quote: c.quote } } : {})
     })),
     gaps: {
       gaps: (raw.gaps?.gaps ?? []).map((g: Partial<ResearchGap> & { title: string }) => normalizeGap(g)),
@@ -445,7 +465,9 @@ export async function analyzePaper(paper: Paper, modelName?: string): Promise<An
     })),
     roadmap: raw.roadmap ?? [],
     interviewQA: raw.interviewQA ?? [],
-    starterCode: raw.starterCode ?? []
+    starterCode: raw.starterCode ?? [],
+    // Unverified quotes; groundEvidence() keeps only the ones found in the paper text.
+    evidence: rawEvidence(raw)
   };
 
   const validated = validateAnalysis(analysis, paper);

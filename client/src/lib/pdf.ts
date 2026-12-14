@@ -43,7 +43,8 @@ export async function extractPdfText(file: File, signal?: AbortSignal): Promise<
     pages.push(layoutPageText(items, pageWidth));
   }
 
-  let text = pages.join("\n\n");
+  // A form feed marks each page boundary so the server can show quotes on the right page.
+  let text = pages.join("\n\f\n");
   if (pdf.numPages > pageLimit) {
     text += `\n\n[First ${pageLimit} of ${pdf.numPages} pages extracted for analysis.]`;
   }

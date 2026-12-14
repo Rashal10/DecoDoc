@@ -20,6 +20,19 @@ const DEFAULT_FONT_URLS = [
   "/LastoriaBoldRegular.otf",
 ];
 
+/**
+ * The hero only ever writes "DecoDoc", so a 3 KB subset with just those letters (made with
+ * `pyftsubset LastoriaBoldRegular.otf --text=DecoDoc --layout-features=kern,liga,calt`) replaces the
+ * 174 KB font. Any other text loads the full font.
+ */
+const SUBSET_FONT_URL = "/fonts/LastoriaBold-decodoc.otf";
+const SUBSET_CHARS = new Set("DecoDoc");
+
+function fontUrlsFor(text: string): string[] {
+  const fitsSubset = [...text].every((char) => SUBSET_CHARS.has(char));
+  return fitsSubset ? [SUBSET_FONT_URL, ...DEFAULT_FONT_URLS] : DEFAULT_FONT_URLS;
+}
+
 async function loadSignatureFont(url: string) {
   const response = await fetch(url);
   if (!response.ok) {
@@ -54,7 +67,7 @@ export function Signature({
 
     async function load() {
       setStatus("loading");
-      const fontPaths = fontUrl ? [fontUrl] : DEFAULT_FONT_URLS;
+      const fontPaths = fontUrl ? [fontUrl] : fontUrlsFor(text);
 
       for (const path of fontPaths) {
         try {

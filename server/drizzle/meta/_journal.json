@@ -50,6 +50,13 @@
       "when": 1740600000000,
       "tag": "0006_study_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1740700000000,
+      "tag": "0007_sources_stages_tags",
+      "breakpoints": true
     }
   ]
 }
