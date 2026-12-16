@@ -2,6 +2,8 @@
 
 DecoDoc helps you read research papers faster. Paste an arXiv ID, DOI, abstract, or PDF and get a structured breakdown: summary, methods, limitations, scores, flashcards, citation context, and study notes.
 
+Summaries and flashcards link to the passage they came from, and you can export to Anki, BibTeX, or Markdown and import from Zotero.
+
 **Live demo:** [deco-doc.vercel.app](https://deco-doc.vercel.app/)
 
 ## Demo
@@ -41,7 +43,9 @@ RESEND_API_KEY=
 MAIL_FROM=DecoDoc <no-reply@your-domain.com>
 ```
 
-Start Postgres locally (Docker):
+No database setup needed: `npm run dev` starts an embedded Postgres (data in `server/data/pglite`) when nothing is running on the `DATABASE_URL` port. Set `DECODOC_EMBEDDED_DB=0` to turn it off.
+
+To use Docker instead, start Postgres before `npm run dev`:
 
 ```bash
 docker compose up postgres -d
@@ -57,7 +61,10 @@ Never commit `.env` or real API keys.
 | Command | Description |
 |---------|-------------|
 | `npm run dev` | Start API + frontend (Vite proxies `/api` to port 8787) |
-| `npm test` | Lint + unit tests (builds `shared` first) |
+| `npm run dev:api` | Start the database + API only |
+| `npm run dev:db` | Start the embedded database only |
+| `npm test` | Unit tests (builds `shared` first) |
+| `npm run test:e2e` | Playwright browser and accessibility tests (API mocked) |
 | `npm run lint` | ESLint across client, server, and shared |
 | `npm run build` | Production build for all workspaces |
 | `npm run db:migrate -w server` | Apply Drizzle migrations manually |
@@ -69,6 +76,7 @@ Never commit `.env` or real API keys.
 | `POST /api/analyze` | Session (quota) | Analyze arXiv, DOI, or abstract |
 | `POST /api/upload-pdf` | Session (quota) | Analyze uploaded PDF (text extracted client-side) |
 | `GET /api/paper/:id` | — | Paper + cached analysis |
+| `GET /api/paper/:id/source` | Reader of the paper | Paper text behind the source quotes |
 | `GET /api/me/usage` | Session | Quota status (anonymous or signed-in) |
 | `GET /api/library/bookmarks` | Required | Saved papers |
 | `POST /api/auth/register` | — | Email/password sign-up |
@@ -88,6 +96,8 @@ Never commit `.env` or real API keys.
 | `DELETE /api/review/paper/:paperId` | Required | Remove a paper's cards |
 | `GET /api/library/notes` | Required | Study notes for every paper |
 | `PUT /api/library/notes/:paperId` | Required | Save a study note (empty deletes it) |
+| `GET /api/library/tags` | Required | Collections for every paper |
+| `PUT /api/library/tags/:paperId` | Required | Save a paper's collections (empty list removes them) |
 
 Anonymous users get 3 free analyses; signed-in users get 10 per day. Pasted abstracts and uploaded PDFs stay private to that account or browser session. arXiv and DOI papers are shared. A repeated analysis of the same public paper reuses the saved result.
 
@@ -158,9 +168,12 @@ docker compose up --build
 
 ```bash
 npm test
+npm run test:e2e
 ```
 
-CI runs lint, test, and build on every push to `main`.
+Before the first browser test run, install Chromium with `npx playwright install chromium` in `client/`, or set `PW_CHANNEL=chrome` to use your installed Chrome.
+
+CI runs lint, unit tests, build, and browser tests on every push to `main` and on pull requests.
 
 ## License
 
