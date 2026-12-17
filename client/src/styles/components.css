@@ -135,6 +135,7 @@
 
 .site-header-logo {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   transition: opacity 0.15s ease;
 }
@@ -214,7 +215,7 @@
 }
 .site-header-nav-item.is-active .site-header-badge { background: #fff; color: var(--color-pumpkin-orange); }
 
-@media (max-width: 640px) {
+@media (max-width: 1023px) {
   .site-header-badge {
     position: absolute;
     top: -0.3rem;
@@ -479,17 +480,7 @@
 
 .site-footer-logo {
   display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  color: var(--footer-text);
-  text-decoration: none;
-  font-family: var(--font-copernicus);
-  font-size: 1.35rem;
-  font-weight: 500;
-  letter-spacing: -0.015em;
-  line-height: 1;
 }
-.site-footer-logo-mark { width: 1.6rem; height: 1.6rem; object-fit: contain; }
 
 .site-footer-actions {
   display: flex;
@@ -541,8 +532,6 @@
 }
 
 @media (max-width: 480px) {
-  .site-footer-logo { font-size: 1.15rem; }
-  .site-footer-logo-mark { width: 1.35rem; height: 1.35rem; }
   .site-footer-action { padding: 0.5rem 0.6rem; }
   /* Icons carry the meaning on small screens; labels stay for screen readers. */
   .site-footer-action span {
@@ -646,7 +635,9 @@
   .site-header-nav {
     margin: 0 auto;
   }
+}
 
+@media (max-width: 1023px) {
   .site-header-nav-item > span:not(.site-header-badge) {
     display: none;
   }
@@ -671,9 +662,9 @@
 /* ---------- Hero: theme-aware vignette and glow ---------- */
 .hero-vignette {
   background: radial-gradient(
-    ellipse 70% 60% at 50% 45%,
-    color-mix(in srgb, var(--color-blush-paper) 92%, transparent) 0%,
-    color-mix(in srgb, var(--color-blush-paper) 55%, transparent) 55%,
+    ellipse 560px 65% at 50% 48%,
+    var(--color-blush-paper) 32%,
+    color-mix(in srgb, var(--color-blush-paper) 92%, transparent) 60%,
     transparent 100%
   );
 }

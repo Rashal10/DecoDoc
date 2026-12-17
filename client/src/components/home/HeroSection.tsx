@@ -17,7 +17,7 @@ export function HeroSection({ onCtaClick, onSignIn, isSignedIn }: HeroSectionPro
     <section className="relative flex min-h-[82vh] w-full flex-col items-center justify-center overflow-hidden border-b border-[var(--color-border)] bg-[var(--color-blush-paper)] px-4 py-20">
       <GridBackground className="absolute inset-0 opacity-[0.4]" />
       <Spotlight className="hero-spotlight -top-40 left-0 md:-top-20 md:left-60" fill="var(--color-hero-glow)" />
-      <ParallaxHeroImages images={HERO_IMAGES} imageClassName="hero-paper-img opacity-85" />
+      <ParallaxHeroImages images={HERO_IMAGES} className="z-0" imageClassName="hero-paper-img opacity-85" />
       <div className="hero-vignette pointer-events-none absolute inset-0 z-[2]" aria-hidden />
 
       <div className="relative z-10 mx-auto flex max-w-5xl flex-col items-center gap-6 px-4 text-center">

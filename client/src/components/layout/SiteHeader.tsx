@@ -80,7 +80,7 @@ export function SiteHeader({ activePage, usage }: SiteHeaderProps) {
             onClick={() => navigatePage("home")}
             aria-label="DecoDoc home"
           >
-            <DecoDocLogo monochrome />
+            <DecoDocLogo />
           </button>
 
           <nav aria-label="Primary" className="site-header-nav">

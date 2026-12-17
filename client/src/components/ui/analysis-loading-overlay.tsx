@@ -157,7 +157,7 @@ export function AnalysisLoadingOverlay({
           >
             <div className="p-7 sm:p-8">
               <div className="mb-8 flex items-center justify-between gap-4">
-                <DecoDocLogo compact showTagline />
+                <DecoDocLogo variant="mark" className="h-10" />
                 <p className="shrink-0 text-caption font-semibold text-[var(--color-fossil-gray)]">
                   Analyzing
                 </p>

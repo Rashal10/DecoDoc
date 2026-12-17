@@ -1,5 +1,6 @@
 import { ArrowUp } from "lucide-react";
 import { navigatePage } from "../../lib/routes";
+import { DecoDocLogo } from "../ui/decodoc-logo";
 import { EngravedTrainScene } from "./EngravedTrainScene";
 
 const REPO_URL = "https://github.com/Rashal10/DecoDoc";
@@ -27,8 +28,7 @@ export function SiteFooter() {
             navigatePage("home");
           }}
         >
-          <img src="/images/decodoc-logo.webp" alt="" className="site-footer-logo-mark" draggable={false} />
-          <span>DecoDoc</span>
+          <DecoDocLogo className="h-6 sm:h-7" />
         </a>
 
         <nav className="site-footer-actions" aria-label="Footer">

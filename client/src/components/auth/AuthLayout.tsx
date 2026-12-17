@@ -23,7 +23,7 @@ export function AuthLayout({ eyebrow, title, subtitle, children, footer }: AuthL
             className="auth2-logo-btn"
             aria-label="DecoDoc home"
           >
-            <DecoDocLogo />
+            <DecoDocLogo className="h-6 min-[360px]:h-7" />
           </button>
           <button type="button" className="auth2-back" onClick={() => navigateHome()}>
             <ArrowLeft className="h-4 w-4" aria-hidden />
